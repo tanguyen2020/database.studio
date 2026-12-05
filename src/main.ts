@@ -12,6 +12,7 @@ import App from './App.svelte'
 import { IS_TAURI } from '$lib/demo'
 import { installNativeMenuGuard } from '$lib/ui/native-menu'
 import { installWebViewKeyGuard } from '$lib/ui/webview-keys'
+import { installSearchableSelects } from '$lib/ui/select-search'
 import { syncNativeTheme } from '$lib/ui/native-theme'
 
 // Apply the persisted theme BEFORE first paint (no flash). localStorage is
@@ -35,6 +36,10 @@ if (IS_TAURI || location.search.includes('lockMenu=1')) installNativeMenuGuard()
 if ((IS_TAURI && import.meta.env.PROD) || location.search.includes('lockKeys=1')) {
   installWebViewKeyGuard()
 }
+
+// Every dropdown is searchable (rule): native <select>s open our popup with a
+// search box instead of the OS list — see select-search.ts.
+installSearchableSelects()
 
 const app = mount(App, {
   target: document.getElementById('app')!,

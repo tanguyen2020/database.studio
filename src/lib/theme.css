@@ -180,24 +180,80 @@ body {
     box-shadow 0.12s ease;
 }
 
-/* Slimmer, rounder scrollbars that only darken on hover. */
+/* ONE scrollbar for the whole app — the one the Result Grid introduced (wide
+   enough to find and grab, a visible track, a thumb that reads in both themes).
+   Native scroll areas get it here; the Monaco editors (Query Editor, code
+   viewers) are restyled below to the same size, colours and shape.
+   The track is a tint of the text colour, not a fixed surface, so it sits right
+   on any background (grid, tree, dialog, dropdown). */
+:root {
+  --sb-size: 14px;
+  --sb-inset: 3px;
+  --sb-radius: 7px;
+  --sb-min: 40px;
+  --sb-track: color-mix(in srgb, var(--text) 4%, transparent);
+  --sb-track-edge: var(--border);
+  --sb-thumb: color-mix(in srgb, var(--text2) 45%, transparent);
+  --sb-thumb-hover: color-mix(in srgb, var(--text2) 70%, transparent);
+  --sb-thumb-active: var(--primary);
+}
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 35%, transparent);
-  border-radius: 999px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted) 60%, transparent);
-  background-clip: padding-box;
+  width: var(--sb-size);
+  height: var(--sb-size);
 }
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
-  background: transparent;
+  background: var(--sb-track);
+}
+::-webkit-scrollbar-track:vertical {
+  border-left: 1px solid var(--sb-track-edge);
+}
+::-webkit-scrollbar-track:horizontal {
+  border-top: 1px solid var(--sb-track-edge);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb);
+  border-radius: var(--sb-radius);
+  border: var(--sb-inset) solid transparent;
+  background-clip: padding-box;
+  min-height: var(--sb-min);
+  min-width: var(--sb-min);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:active {
+  background: var(--sb-thumb-active);
+  background-clip: padding-box;
+}
+
+/* Monaco draws its own scrollbars (divs, not native ones): same look.
+   Theme colours in editor/monaco.ts are only a fallback — these win. */
+.monaco-scrollable-element > .scrollbar.vertical,
+.monaco-scrollable-element > .scrollbar.horizontal {
+  background: var(--sb-track);
+}
+.monaco-scrollable-element > .scrollbar.vertical {
+  box-shadow: inset 1px 0 0 var(--sb-track-edge);
+}
+.monaco-scrollable-element > .scrollbar.horizontal {
+  box-shadow: inset 0 1px 0 var(--sb-track-edge);
+}
+.monaco-scrollable-element > .scrollbar > .slider {
+  box-sizing: border-box;
+  border: var(--sb-inset) solid transparent;
+  border-radius: var(--sb-radius);
+  background: var(--sb-thumb) !important;
+  background-clip: padding-box !important;
+}
+.monaco-scrollable-element > .scrollbar > .slider:hover {
+  background: var(--sb-thumb-hover) !important;
+  background-clip: padding-box !important;
+}
+.monaco-scrollable-element > .scrollbar > .slider.active {
+  background: var(--sb-thumb-active) !important;
+  background-clip: padding-box !important;
 }
 
 /* Native form controls follow the app theme on every engine.
@@ -1400,4 +1456,119 @@ tr[aria-selected='true'] .ds-state {
   --dk-blue-soft: #18213d;
   --dk-bar: #f5cc2a;
   --dk-bar-2: #7d93ff;
+}
+
+/* Searchable dropdown popup — every native <select> opens this (ui/select-search.ts).
+   Look: the field gets the accent frame and its chevron flips up while open; the
+   popup is a rounded card with a search box on top; the chosen row is tinted with
+   a check mark on the right. */
+:root {
+  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%234f6bed' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root.dark {
+  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%236b84ff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+select:not([multiple]):not([size])[aria-expanded='true'] {
+  background-image: var(--select-chevron-up) !important;
+  border-color: var(--primary) !important;
+  box-shadow: var(--ring-soft);
+  outline: none;
+}
+.ds-sel-pop {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 6px;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  font-family: var(--font-main);
+}
+.ds-sel-search {
+  flex: none;
+  height: 34px;
+  padding: 0 10px 0 32px;
+  border: 1.5px solid var(--border2);
+  border-radius: 8px;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.5' fill='none' stroke='%23868d9c' stroke-width='1.5'/%3E%3Cpath d='M10.5 10.5L14 14' stroke='%23868d9c' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 11px center / 14px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.ds-sel-search::placeholder {
+  color: var(--muted);
+}
+.ds-sel-search:focus {
+  border-color: var(--primary);
+  box-shadow: var(--ring-soft);
+}
+.ds-sel-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ds-sel-group {
+  padding: 8px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ds-sel-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.ds-sel-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-sel-opt.active {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.ds-sel-opt[aria-selected='true'] {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+.ds-sel-opt[aria-selected='true'].active {
+  background: color-mix(in srgb, var(--primary) 19%, transparent);
+}
+.ds-sel-opt[aria-selected='true']::after {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--primary);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.3l3 3 6-6.4' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.3l3 3 6-6.4' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ds-sel-opt[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+.ds-sel-empty {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
 }

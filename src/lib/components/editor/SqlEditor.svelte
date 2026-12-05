@@ -530,7 +530,8 @@
       suggest: { showWords: false, insertMode: 'replace', showStatusBar: false },
       padding: { top: 6, bottom: 6 },
       ariaLabel: 'Query editor',
-      scrollbar: { useShadows: false },
+      // same size/look as every other scrollbar (theme.css); never fades out
+      scrollbar: { useShadows: false, vertical: 'visible', horizontal: 'visible', verticalScrollbarSize: 14, horizontalScrollbarSize: 14 },
     })
 
       const model = editor.getModel()!

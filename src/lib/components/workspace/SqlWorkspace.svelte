@@ -12,6 +12,7 @@
   import SystemBadge from '$lib/components/SystemBadge.svelte'
   import SystemIcon from '$lib/components/SystemIcon.svelte'
   import { brandKey, brandMeta, isScylla } from '$lib/brand'
+  import { filterConnections, connectionWhere } from '$lib/connections/switch-filter'
   import SearchSelect from '$lib/components/SearchSelect.svelte'
   import { systemMeta } from '$lib/systems'
   import { connections } from '$lib/stores/connections.svelte'
@@ -51,6 +52,54 @@
 
   let editor = $state<SqlEditor | null>(null)
   let connDropOpen = $state(false)
+  // Switch connection menu: searchable (rule) and never taller than the window
+  let connQuery = $state('')
+  let connActive = $state(0)
+  let connTrigger = $state<HTMLDivElement>()
+  let connListEl = $state<HTMLDivElement>()
+  let connMaxH = $state(420)
+  const connMatches = $derived(filterConnections(connections.profiles, connQuery))
+  function openConnDrop() {
+    if (connDropOpen) {
+      connDropOpen = false
+      return
+    }
+    const r = connTrigger?.getBoundingClientRect()
+    // room below the trigger, minus the gap and a margin from the window edge
+    connMaxH = Math.max(160, Math.min(520, window.innerHeight - (r ? r.bottom : 0) - 20))
+    connQuery = ''
+    connActive = Math.max(0, connections.profiles.findIndex((p) => p.id === tab.connectionId))
+    connDropOpen = true
+  }
+  function pickConn(id: string) {
+    tabs.setConnection(tab.id, id)
+    connDropOpen = false
+  }
+  function connKey(e: KeyboardEvent) {
+    const n = connMatches.length
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (n) connActive = Math.min(connActive + 1, n - 1)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (n) connActive = Math.max(connActive - 1, 0)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const p = connMatches[connActive] ?? connMatches[0]
+      if (p) pickConn(p.id)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      connDropOpen = false
+    } else return
+    e.stopPropagation()
+  }
+  $effect(() => {
+    if (connActive > connMatches.length - 1) connActive = Math.max(0, connMatches.length - 1)
+  })
+  $effect(() => {
+    const i = connActive
+    if (connDropOpen && connListEl) (connListEl.children[i] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest' })
+  })
   const exec = $derived(results.get(tab.id))
   // Result panel visibility: a freshly opened Query tab shows NO result panel —
   // the editor fills the pane until a statement or Explain runs (which sets exec/
@@ -1057,11 +1106,16 @@
     <!-- connection dropdown — dòng 231-250 -->
     <div style="position:relative">
       <div
-        onclick={() => (connDropOpen = !connDropOpen)}
-        onkeydown={(e) => e.key === 'Enter' && (connDropOpen = !connDropOpen)}
+        bind:this={connTrigger}
+        onclick={openConnDrop}
+        onkeydown={(e) => (e.key === 'Enter' || e.key === 'ArrowDown') && (e.preventDefault(), openConnDrop())}
         role="button"
         tabindex="0"
-        style="display:flex;align-items:center;gap:var(--px-7);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-7);padding:var(--px-4) var(--px-9);cursor:pointer"
+        aria-haspopup="listbox"
+        aria-expanded={connDropOpen}
+        title="Switch connection"
+        class="wk-conn-trigger"
+        class:open={connDropOpen}
       >
         <span style="display:flex;align-items:center;flex:none"><SystemIcon system={brandKey(profile ?? { system: tab.systemType })} size={15} /></span>
         <span style="font-size:var(--px-12);font-weight:600">{profile?.name ?? (isOrphan ? '(deleted)' : '— no connection —')}</span>
@@ -1069,29 +1123,45 @@
       </div>
       {#if connDropOpen}
         <div onclick={() => (connDropOpen = false)} onkeydown={(e) => e.key === 'Escape' && (connDropOpen = false)} role="presentation" style="position:fixed;inset:0;z-index:39"></div>
-        <div style="position:absolute;top:var(--px-34);left:0;z-index:40;min-width:var(--px-248);background:var(--surface);border:var(--px-1) solid var(--border2);border-radius:var(--px-10);box-shadow:0 var(--px-16) var(--px-40) var(--rgba-0-0-0-_45);padding:var(--px-5)">
-          <div style="font-size:var(--px-10);font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:var(--px-6) var(--px-9) var(--px-4)">Switch connection</div>
-          {#each connections.profiles as p (p.id)}
-            <div
-              onclick={() => {
-                tabs.setConnection(tab.id, p.id)
-                connDropOpen = false
-              }}
-              onkeydown={(e) => e.key === 'Enter' && (tabs.setConnection(tab.id, p.id), (connDropOpen = false))}
-              role="button"
-              tabindex="0"
-              class="wk-drop-row"
-              style="display:flex;align-items:center;gap:var(--px-9);padding:var(--px-6) var(--px-9);border-radius:var(--px-7);cursor:pointer;background:{p.id === tab.connectionId ? 'var(--hover)' : 'transparent'}"
-            >
-              <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;flex:none;background:{p.connected ? brandMeta(brandKey(p)).accent : 'var(--sys-orphan-accent)'}"></span>
-              <span style="flex:none;display:flex;align-items:center"><SystemIcon system={brandKey(p)} size={16} /></span>
-              <div style="min-width:0">
-                <div style="font-size:var(--px-12_5);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{p.name}</div>
-                <div class="mono" style="font-size:var(--px-10);color:var(--muted)">{p.system === 'sqlite' || p.system === 'duckdb' ? p.sqlite_path || ':memory:' : `${p.host}:${p.port}`}</div>
+        <div class="wk-conn-menu" data-conn-switch style="max-height:{connMaxH}px">
+          <div class="wk-conn-head">Switch connection</div>
+          <input
+            class="ds-sel-search"
+            type="text"
+            placeholder="Search connections…"
+            aria-label="Search connections"
+            spellcheck="false"
+            autocomplete="off"
+            bind:value={connQuery}
+            oninput={() => (connActive = 0)}
+            onkeydown={connKey}
+            use:autofocus
+          />
+          <div class="wk-conn-list" role="listbox" aria-label="Connections" bind:this={connListEl}>
+            {#each connMatches as p, i (p.id)}
+              <div
+                onclick={() => pickConn(p.id)}
+                onmousemove={() => (connActive = i)}
+                onkeydown={(e) => e.key === 'Enter' && pickConn(p.id)}
+                role="option"
+                tabindex="-1"
+                aria-selected={p.id === tab.connectionId}
+                class="wk-drop-row"
+                class:active={i === connActive}
+                class:current={p.id === tab.connectionId}
+              >
+                <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;flex:none;background:{p.connected ? brandMeta(brandKey(p)).accent : 'var(--sys-orphan-accent)'}"></span>
+                <span style="flex:none;display:flex;align-items:center"><SystemIcon system={brandKey(p)} size={16} /></span>
+                <div style="min-width:0;flex:1 1 auto">
+                  <div style="font-size:var(--px-12_5);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{p.name}</div>
+                  <div class="mono" style="font-size:var(--px-10);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{connectionWhere(p)}</div>
+                </div>
+                <span style="margin-left:auto;flex:none;color:var(--primary);font-size:var(--px-12)">{p.id === tab.connectionId ? '✓' : ''}</span>
               </div>
-              <span style="margin-left:auto;flex:none;color:var(--primary);font-size:var(--px-12)">{p.id === tab.connectionId ? '✓' : ''}</span>
-            </div>
-          {/each}
+            {:else}
+              <div class="wk-conn-empty">No connection matches “{connQuery.trim()}”</div>
+            {/each}
+          </div>
         </div>
       {/if}
     </div>
@@ -1341,9 +1411,76 @@
     padding: var(--px-5) var(--px-10);
     cursor: pointer;
   }
-  .wk-tbtn:hover,
-  .wk-drop-row:hover {
+  .wk-tbtn:hover {
     background: var(--hover);
+  }
+  .wk-conn-trigger {
+    display: flex;
+    align-items: center;
+    gap: var(--px-7);
+    background: var(--panel);
+    border: var(--px-1) solid var(--border);
+    border-radius: var(--px-7);
+    padding: var(--px-4) var(--px-9);
+    cursor: pointer;
+  }
+  .wk-conn-trigger.open {
+    border-color: var(--primary);
+    box-shadow: var(--ring-soft);
+  }
+  /* never taller than the room under the trigger (max-height set on open);
+     only the list scrolls, the title and the search box stay put */
+  .wk-conn-menu {
+    position: absolute;
+    top: var(--px-34);
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: var(--px-4);
+    width: var(--px-300);
+    background: var(--surface);
+    border: var(--px-1) solid var(--border2);
+    border-radius: var(--px-10);
+    box-shadow: var(--shadow-md);
+    padding: var(--px-6);
+    overflow: hidden;
+  }
+  .wk-conn-head {
+    flex: none;
+    font-size: var(--px-10);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: var(--px-2) var(--px-4) 0;
+  }
+  .wk-conn-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .wk-drop-row {
+    display: flex;
+    align-items: center;
+    gap: var(--px-9);
+    padding: var(--px-6) var(--px-9);
+    border-radius: var(--px-7);
+    cursor: pointer;
+  }
+  .wk-drop-row.active {
+    background: var(--hover);
+  }
+  .wk-drop-row.current {
+    background: color-mix(in srgb, var(--primary) 13%, transparent);
+  }
+  .wk-drop-row.current.active {
+    background: color-mix(in srgb, var(--primary) 19%, transparent);
+  }
+  .wk-conn-empty {
+    padding: var(--px-8) var(--px-9);
+    font-size: var(--px-12);
+    color: var(--muted);
   }
   .wk-select {
     background: var(--surface);

@@ -151,7 +151,7 @@
         renderLineHighlight: 'none',
         overviewRulerLanes: 0,
         hideCursorInOverviewRuler: true,
-        scrollbar: { useShadows: false, vertical: 'auto', horizontal: 'auto' },
+        scrollbar: { useShadows: false, vertical: 'visible', horizontal: 'visible', verticalScrollbarSize: 14, horizontalScrollbarSize: 14 },
         wordWrap: wrap ? 'on' : 'off',
         // a viewer, not an IDE: nothing here suggests, lints or lightbulbs
         quickSuggestions: false,
