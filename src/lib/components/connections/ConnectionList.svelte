@@ -128,10 +128,15 @@
     category: string
     showCategory: boolean
     system: string
+    /** collapse key — the brand key itself, or `folder:<name>/<brand>` inside a folder */
+    key: string
     items: ProfilePublic[]
   }
 
-  const groups = $derived.by(() => {
+  /** Engine bands (category → engine) for a list of connections. Used for the
+   *  whole list (Group by Type) AND inside every folder (Group by Folder), so the
+   *  per-engine grouping never disappears. */
+  function engineGroups(list: ProfilePublic[], keyPrefix = ''): Group[] {
     const out: Group[] = []
     let lastCategory = ''
     for (const category of CATEGORY_ORDER) {
@@ -141,14 +146,16 @@
       for (const system of withFlavorBrands(SYSTEM_ORDER)) {
         const meta = brandMeta(system)
         if (meta.category !== category) continue
-        const items = filtered.filter((p) => brandKey(p) === system)
+        const items = list.filter((p) => brandKey(p) === system)
         if (items.length === 0) continue
-        out.push({ category, showCategory: category !== lastCategory, system, items })
+        out.push({ category, showCategory: category !== lastCategory, system, key: keyPrefix + system, items })
         lastCategory = category
       }
     }
     return out
-  })
+  }
+
+  const groups = $derived(engineGroups(filtered))
 
   let myDbOpen = $state(true)
   let filterOpen = $state(false)
@@ -199,6 +206,7 @@
       collapsed = new Set([
         ...connections.profiles.map((p) => brandKey(p)),
         ...folders.map((f) => `folder:${f.name}`),
+        ...folderGroups.flatMap((f) => f.groups.map((g) => g.key)),
       ])
     })
   })
@@ -212,8 +220,10 @@
       const p = connections.profiles.find((x) => x.id === id)
       if (!p) return
       myDbOpen = true
-      const key = groupKeyOf(p)
-      if (key && collapsed.has(key)) setGroupCollapsed(key, false)
+      // in folder mode the row sits in an engine band inside a folder — open both
+      for (const key of [folderKeyOf(p), groupKeyOf(p)]) {
+        if (key && collapsed.has(key)) setGroupCollapsed(key, false)
+      }
     })
   })
 
@@ -312,6 +322,10 @@
 
   // ---- Section 8: grouping mode + import/export + quick connect ----
   const folders = $derived(groupByFolder(filtered, SYSTEM_ORDER))
+  // Group by Folder: each folder still lists its connections under engine bands
+  const folderGroups = $derived(
+    folders.map((f) => ({ name: f.name, count: f.items.length, groups: engineGroups(f.items, `folder:${f.name}/`) })),
+  )
 
   // ---- toolbar Refresh -------------------------------------------------------
   // "Refresh" means: really reopen the connection. A long-lived session can be
@@ -366,17 +380,28 @@
     const out: ProfilePublic[] = []
     if (!myDbOpen) return out
     if (ui.connGroupMode === 'folder') {
-      for (const f of folders) if (!collapsed.has(`folder:${f.name}`)) out.push(...f.items)
+      for (const f of folderGroups) {
+        if (collapsed.has(`folder:${f.name}`)) continue
+        for (const g of f.groups) if (!collapsed.has(g.key)) out.push(...g.items)
+      }
     } else {
-      for (const g of groups) if (!collapsed.has(g.system)) out.push(...g.items)
+      for (const g of groups) if (!collapsed.has(g.key)) out.push(...g.items)
     }
     return out
   })
 
+  /** Folder a connection sits in (Group by Folder only). */
+  function folderKeyOf(p: ProfilePublic): string {
+    if (ui.connGroupMode !== 'folder') return ''
+    const f = folders.find((x) => x.items.some((i) => i.id === p.id))
+    return f ? `folder:${f.name}` : ''
+  }
+
+  /** The engine band a connection sits in — inside its folder in folder mode. */
   function groupKeyOf(p: ProfilePublic): string {
     if (ui.connGroupMode === 'folder') {
-      const f = folders.find((x) => x.items.some((i) => i.id === p.id))
-      return f ? `folder:${f.name}` : ''
+      const f = folderKeyOf(p)
+      return f ? `${f}/${brandKey(p)}` : ''
     }
     return brandKey(p)
   }
@@ -797,52 +822,22 @@
       <div style="padding-left:var(--px-11)">
         {#if ui.connGroupMode === 'folder'}
           <!-- nhóm theo folder (group field) — Section 8 -->
-          {#each folders as folder (folder.name)}
+          {#each folderGroups as folder (folder.name)}
             <div out:treeOut|global class="hoverable" onclick={() => toggleGroup(`folder:${folder.name}`)} onkeydown={(e) => e.key === 'Enter' && toggleGroup(`folder:${folder.name}`)} role="button" tabindex="0" style="display:flex;align-items:center;gap:var(--px-7);padding:var(--px-8) var(--px-8) var(--px-4) var(--px-4);cursor:pointer">
               <span class="mono" style="width:var(--px-16);text-align:center;font-size:var(--px-16);color:var(--text2)"><Chevron open={!collapsed.has(`folder:${folder.name}`)} size={12} /></span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
               <span style="font-size:var(--px-10);font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)">{folder.name}</span>
-              <span class="mono" style="margin-left:auto;font-size:var(--px-10);color:var(--muted)">{folder.items.length}</span>
+              <span class="mono" style="margin-left:auto;font-size:var(--px-10);color:var(--muted)">{folder.count}</span>
             </div>
             {#if !collapsed.has(`folder:${folder.name}`)}
-              {#each folder.items as p (p.id)}
-                {@render connRow(p)}
-              {/each}
+              <div style="padding-left:var(--px-11)" data-folder={folder.name}>
+                {@render engineBands(folder.groups)}
+              </div>
             {/if}
           {/each}
         {:else}
           <!-- nhóm theo hệ (prototype-faithful) — mặc định -->
-          {#each groups as group (group.system)}
-            {#if group.showCategory}
-              <!-- outermost level (RELATIONAL / DOCUMENT / CACHE / STREAMING): a small
-                   caption + a hairline rule so it reads as a section divider, staying
-                   quieter than the engine band below it (category > engine > row). -->
-              <div class="cat-head" out:treeOut|global><span>{group.category}</span><span class="cat-rule"></span></div>
-            {/if}
-            <!-- engine band: own background + a left bar in the engine's brand colour
-                 + a bold label + a count pill, so each engine group is unmistakable. -->
-            <div
-              out:treeOut|global
-              class="grp-head"
-              class:collapsed={collapsed.has(group.system)}
-              onclick={() => toggleGroup(group.system)}
-              onkeydown={(e) => e.key === 'Enter' && toggleGroup(group.system)}
-              role="button"
-              tabindex="0"
-              aria-expanded={!collapsed.has(group.system)}
-              style="box-shadow:inset var(--px-3) 0 0 {brandMeta(group.system).accent}"
-            >
-              <span class="mono grp-chev"><Chevron open={!(collapsed.has(group.system))} size={12} /></span>
-              <span style="display:flex;align-items:center;flex:none"><SystemIcon system={group.system} size={16} /></span>
-              <span class="grp-label">{brandMeta(group.system).label}</span>
-              <span class="mono grp-count">{group.items.length}</span>
-            </div>
-            {#if !collapsed.has(group.system)}
-              {#each group.items as p (p.id)}
-                {@render connRow(p)}
-              {/each}
-            {/if}
-          {/each}
+          {@render engineBands(groups)}
         {/if}
 
         {#if connections.loaded && groups.length === 0}
@@ -857,6 +852,41 @@
     {/if}
   </div>
 </div>
+
+
+{#snippet engineBands(list: Group[])}
+  {#each list as group (group.key)}
+      {#if group.showCategory}
+        <!-- outermost level (RELATIONAL / DOCUMENT / CACHE / STREAMING): a small
+             caption + a hairline rule so it reads as a section divider, staying
+             quieter than the engine band below it (category > engine > row). -->
+        <div class="cat-head" out:treeOut|global><span>{group.category}</span><span class="cat-rule"></span></div>
+      {/if}
+      <!-- engine band: own background + a left bar in the engine's brand colour
+           + a bold label + a count pill, so each engine group is unmistakable. -->
+      <div
+        out:treeOut|global
+        class="grp-head"
+        class:collapsed={collapsed.has(group.key)}
+        onclick={() => toggleGroup(group.key)}
+        onkeydown={(e) => e.key === 'Enter' && toggleGroup(group.key)}
+        role="button"
+        tabindex="0"
+        aria-expanded={!collapsed.has(group.key)}
+        style="box-shadow:inset var(--px-3) 0 0 {brandMeta(group.system).accent}"
+      >
+        <span class="mono grp-chev"><Chevron open={!(collapsed.has(group.key))} size={12} /></span>
+        <span style="display:flex;align-items:center;flex:none"><SystemIcon system={group.system} size={16} /></span>
+        <span class="grp-label">{brandMeta(group.system).label}</span>
+        <span class="mono grp-count">{group.items.length}</span>
+      </div>
+      {#if !collapsed.has(group.key)}
+        {#each group.items as p (p.id)}
+          {@render connRow(p)}
+        {/each}
+      {/if}
+    {/each}
+{/snippet}
 
 <style>
   /* nút toolbar 26×24 radius 5 (dòng 78) */
