@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addTable, flowPosition, laneOffsets, removeTable, visibleTables, relationshipFromConnection, resolveConnection, keyColumn, type Rel } from './diagram'
+import { addTable, flowPosition, laneOffsets, removeTable, visibleTables, relationshipFromConnection, resolveConnection, keyColumn, readableViewport, neighborsOf, type Rel } from './diagram'
 
 const ALL = [{ name: 'a' }, { name: 'b' }, { name: 'c' }]
 
@@ -154,5 +154,37 @@ describe('laneOffsets', () => {
       10,
     )
     expect(l).toEqual({ x: 0, y: -5, z: 5 })
+  })
+})
+
+describe('readableViewport', () => {
+  it('centres a diagram that fits, without enlarging it past 100%', () => {
+    const v = readableViewport({ x: 0, y: 0, width: 400, height: 200 }, { width: 1000, height: 600 })
+    expect(v.zoom).toBe(1)
+    expect(v.x).toBe(300)
+    expect(v.y).toBe(200)
+  })
+  it('a big diagram keeps a readable zoom and opens at its top-left', () => {
+    const v = readableViewport({ x: 100, y: 50, width: 4000, height: 3000 }, { width: 1000, height: 600 })
+    expect(v.zoom).toBe(0.75)
+    expect(v.x).toBe(32 - 100 * 0.75)
+    expect(v.y).toBe(32 - 50 * 0.75)
+  })
+  it('shrinks only down to the readable zoom', () => {
+    const v = readableViewport({ x: 0, y: 0, width: 1100, height: 500 }, { width: 1000, height: 600 })
+    expect(v.zoom).toBeGreaterThanOrEqual(0.75)
+    expect(v.zoom).toBeLessThan(1)
+  })
+})
+
+describe('neighborsOf', () => {
+  it('links both ends and skips self references', () => {
+    expect(
+      neighborsOf([
+        { from_table: 'enrollments', to_table: 'students' },
+        { from_table: 'enrollments', to_table: 'courses' },
+        { from_table: 'tree', to_table: 'tree' },
+      ]),
+    ).toEqual({ enrollments: ['courses', 'students'], students: ['enrollments'], courses: ['enrollments'] })
   })
 })

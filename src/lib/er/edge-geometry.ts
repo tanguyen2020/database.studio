@@ -106,12 +106,13 @@ export function erRoute(sx: number, sy: number, sDir: Side, tx: number, ty: numb
 
 /** MANY end (crow's foot + bar = "one or many") at the FK column (child table). */
 export function manyEnd(x: number, y: number, dir: Side): string {
-  const tip = x + dir * 11
-  const bar = x + dir * 15
-  return `M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y - 5)} M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y)} M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y + 5)} M ${fmt(bar)} ${fmt(y - 5)} L ${fmt(bar)} ${fmt(y + 5)}`
+  // big enough to read at the zoom a diagram opens at
+  const tip = x + dir * 13
+  const bar = x + dir * 18
+  return `M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y - 7)} M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y)} M ${fmt(tip)} ${fmt(y)} L ${fmt(x)} ${fmt(y + 7)} M ${fmt(bar)} ${fmt(y - 7)} L ${fmt(bar)} ${fmt(y + 7)}`
 }
 
 /** ONE end (two bars = "exactly one") at the referenced key (parent table). */
 export function oneEnd(x: number, y: number, dir: Side): string {
-  return `M ${fmt(x + dir * 7)} ${fmt(y - 5)} L ${fmt(x + dir * 7)} ${fmt(y + 5)} M ${fmt(x + dir * 12)} ${fmt(y - 5)} L ${fmt(x + dir * 12)} ${fmt(y + 5)}`
+  return `M ${fmt(x + dir * 8)} ${fmt(y - 7)} L ${fmt(x + dir * 8)} ${fmt(y + 7)} M ${fmt(x + dir * 14)} ${fmt(y - 7)} L ${fmt(x + dir * 14)} ${fmt(y + 7)}`
 }

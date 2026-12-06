@@ -267,3 +267,74 @@ test('ER diagram: SVG/PNG export matches the canvas', async ({ page }) => {
 
   expect(errors, `page errors: ${errors.join('\n')}`).toEqual([])
 })
+
+// Readability: the diagram opens at a zoom the text can be read at, tables without
+// relationships sit in a wall beside the related ones (not one tall column),
+// partitions are hidden until asked for, a hovered table dims the unrelated ones,
+// and Fit / Reset layout / direction / map are on the toolbar.
+test('ER diagram: opens readable; partitions, focus, direction, map and fit', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await blockRemoteFonts(page)
+  await page.goto(APP_URL)
+  await page.waitForSelector('#app > *', { timeout: 15_000 })
+  await page.getByRole('button', { name: /Postgres/ }).first().click()
+  await page.waitForTimeout(500)
+  await openDatabaseNode(page)
+  await page.getByText('public', { exact: true }).first().click({ button: 'right' })
+  await page.getByText('View ER Diagram').first().click()
+  const pane = page.locator('[data-tab-pane][data-active="true"]')
+  const node = (t: string) => pane.locator(`.svelte-flow__node[data-id="${t}"]`)
+  await expect(node('students')).toBeVisible()
+  const zoom = async () =>
+    pane.locator('.svelte-flow__viewport').evaluate((el) => Number(/scale\(([\d.]+)\)/.exec((el as HTMLElement).style.transform)?.[1] ?? 0))
+  await expect.poll(zoom).toBeGreaterThanOrEqual(0.75)
+
+  // loose tables are not stacked in one column under each other
+  const box = async (t: string) => (await node(t).boundingBox())!
+  const [o, s] = [await box('order'), await box('schedule')]
+  const columns = new Set([Math.round(o.x), Math.round(s.x), Math.round((await box('students')).x)])
+  expect(columns.size, 'loose tables share columns with the related ones / each other').toBeGreaterThan(1)
+
+  // the partition of enrollments is hidden until asked for
+  await expect(pane.getByText(/1 partition hidden/)).toBeVisible()
+  await expect(node('enrollments_2024')).toHaveCount(0)
+  await pane.getByRole('button', { name: 'Partitions (1)' }).click()
+  await expect(node('enrollments_2024')).toBeVisible()
+  await pane.getByRole('button', { name: 'Partitions (1)' }).click()
+  await expect(node('enrollments_2024')).toHaveCount(0)
+
+  // PK / FK chips, keys listed first
+  const rows = await node('enrollments').locator('.er-row .er-col').allInnerTexts()
+  expect(rows.slice(0, 3)).toEqual(['id', 'student_id', 'course_id'])
+  await expect(node('enrollments').locator('.er-chip.fk')).toHaveCount(2)
+
+  // hovering a table dims the tables it is not related to
+  await node('enrollments').hover({ position: { x: 40, y: 12 } })
+  await expect(node('order').locator('.er-node')).toHaveClass(/dim/)
+  await expect(node('students').locator('.er-node')).toHaveClass(/related/)
+  await page.mouse.move(5, 5)
+  await expect(node('order').locator('.er-node')).not.toHaveClass(/dim/)
+
+  // vertical layout puts the child above the tables it references
+  await pane.getByRole('radio', { name: 'Vertical' }).click()
+  await expect.poll(async () => (await box('students')).y - (await box('enrollments')).y).toBeGreaterThan(60)
+  await pane.getByRole('radio', { name: 'Horizontal' }).click()
+  await expect.poll(async () => (await box('students')).x - (await box('enrollments')).x).toBeGreaterThan(60)
+
+  // the overview map can be hidden
+  await expect(pane.locator('.svelte-flow__minimap')).toBeVisible()
+  await pane.getByRole('button', { name: 'Map' }).click()
+  await expect(pane.locator('.svelte-flow__minimap')).toHaveCount(0)
+
+  // Fit shows every table
+  await pane.getByRole('button', { name: 'Fit', exact: true }).click()
+  await page.waitForTimeout(400)
+  const canvas = (await pane.locator('.er-canvas').boundingBox())!
+  for (const t of ['enrollments', 'students', 'courses', 'order', 'schedule']) {
+    const b = await box(t)
+    expect(b.x >= canvas.x - 1 && b.y >= canvas.y - 1 && b.x + b.width <= canvas.x + canvas.width + 1 && b.y + b.height <= canvas.y + canvas.height + 1, `${t} in view after Fit`).toBe(true)
+  }
+  expect(errors, errors.join('\n')).toEqual([])
+})

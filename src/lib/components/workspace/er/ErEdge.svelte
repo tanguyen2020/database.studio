@@ -61,17 +61,17 @@
     --er-stroke: var(--success);
   }
   .er-edge.dimmed {
-    opacity: 0.22;
+    opacity: 0.18;
   }
   .er-edge :global(.er-edge-path) {
     stroke: var(--er-stroke);
-    stroke-width: 1.6;
+    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
     transition: stroke 0.15s ease, stroke-width 0.15s ease;
   }
   .er-edge.active :global(.er-edge-path) {
-    stroke-width: 2.2;
+    stroke-width: 2.8;
   }
   .er-edge.pending :global(.er-edge-path) {
     stroke-dasharray: 6 4;
@@ -79,12 +79,12 @@
   }
   .er-edge-end {
     stroke: var(--er-stroke);
-    stroke-width: 1.6;
+    stroke-width: 2;
     stroke-linecap: round;
     transition: stroke 0.15s ease;
   }
   .er-edge.active .er-edge-end {
-    stroke-width: 2;
+    stroke-width: 2.6;
   }
   :global(.svelte-flow__edge-label.er-edge-label) {
     font-size: var(--px-11);

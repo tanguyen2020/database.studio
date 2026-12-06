@@ -4,14 +4,16 @@
   // export PNG/SVG/Mermaid. Toolbar port dòng 1257-1276.
   import '@xyflow/svelte/dist/style.css'
   import { kbd } from '$lib/keys/label'
+  import Icon from '$lib/components/Icon.svelte'
   import { untrack } from 'svelte'
   import { SvelteFlow, Background, BackgroundVariant, Controls, MiniMap, ConnectionLineType, type Node, type Edge } from '@xyflow/svelte'
-  import Dagre from '@dagrejs/dagre'
+  import { layoutDiagram, type ErDirection } from '$lib/er/layout'
+  import ErFlowBridge from './er/ErFlowBridge.svelte'
   import * as ipc from '$lib/ipc'
   import { toasts } from '$lib/stores/toast.svelte'
   import { toMermaid, toSvg, tableSize, ER_SVG_DARK, ER_SVG_LIGHT, type ErSvgPalette, type ErTable } from '$lib/er/mermaid'
   import { resolveCssColor } from '$lib/editor/color'
-  import { addTable, flowPosition, laneOffsets, visibleTables, relationshipFromConnection, resolveConnection, type ErHighlight, type Viewport, type RelConnection } from '$lib/er/diagram'
+  import { addTable, removeTable, flowPosition, laneOffsets, neighborsOf, visibleTables, relationshipFromConnection, resolveConnection, type ErHighlight, type Viewport, type RelConnection } from '$lib/er/diagram'
   import ErTableNode from './er/ErTableNode.svelte'
   import ErEdge from './er/ErEdge.svelte'
   import { ui } from '$lib/stores/ui.svelte'
@@ -61,7 +63,52 @@
   const fromCols = $derived(tables.find((t) => t.name === relFromTable)?.columns.map((c) => c.name) ?? [])
   const toCols = $derived(tables.find((t) => t.name === relToTable)?.columns.map((c) => c.name) ?? [])
 
-  const summary = $derived(`${tables.length} tables · ${fks.length + pendingFks.length} relationships`)
+  // View settings, kept with the tab: layout direction, partitions shown, minimap.
+  type ViewState = { direction?: ErDirection; showPartitions?: boolean; minimap?: boolean }
+  const view = $derived(tab.state as ViewState)
+  const direction = $derived<ErDirection>(view.direction ?? 'LR')
+  const showPartitions = $derived(view.showPartitions ?? false)
+  const showMinimap = $derived(view.minimap ?? true)
+  function setView(patch: ViewState) {
+    tab.state = { ...(tab.state as object), ...patch }
+    tabs.schedulePersist()
+  }
+  // partitions of another table (PostgreSQL) are hidden unless asked for
+  const partitionCount = $derived(tables.filter((t) => t.partitionOf).length)
+  const diagramTables = $derived(showPartitions ? tables : tables.filter((t) => !t.partitionOf))
+  // tables related to each table — a hovered table lights up its neighbours
+  const neighbors = $derived(neighborsOf([...fks, ...pendingFks]))
+
+  const summary = $derived(
+    `${diagramTables.length} tables · ${fks.length + pendingFks.length} relationships` +
+      (partitionCount && !showPartitions ? ` · ${partitionCount} partition${partitionCount === 1 ? '' : 's'} hidden` : ''),
+  )
+
+  // viewport actions from inside <SvelteFlow> (see ErFlowBridge)
+  let flowApi: { fitAll: () => void; fitReadable: () => void } | null = null
+  let fitTick = $state(0)
+  /** re-open the diagram at a readable zoom once the new layout is on screen */
+  const refit = () => fitTick++
+
+  function resetLayout() {
+    const st = { ...(tab.state as object) } as Record<string, unknown>
+    delete st.positions
+    delete st.sizes
+    tab.state = st as typeof tab.state
+    layout()
+    refit()
+    tabs.schedulePersist()
+  }
+  function setDirection(d: ErDirection) {
+    if (d === direction) return
+    setView({ direction: d })
+    resetLayout()
+  }
+  function togglePartitions() {
+    setView({ showPartitions: !showPartitions })
+    layout()
+    refit()
+  }
 
   function addRelationship() {
     if (!relFromTable || !relFromCol || !relToTable || !relToCol) {
@@ -126,48 +173,48 @@
         withCols.push({
           name: t.name,
           columns: cols.map((c) => ({ name: c.name, type: c.data_type, pk: c.is_pk, fk: c.is_fk })),
+          partitionOf: t.partition_of ?? undefined,
         })
       }
       tables = withCols
       fks = await ipc.listForeignKeys(tab.connectionId, schema).catch(() => [])
       layout()
+      refit()
     } catch (e) {
       error = String(e)
     }
   }
 
   function layout() {
-    const shown = visibleTables(tables, included)
-    const g = new Dagre.graphlib.Graph()
-    // ranksep leaves room for the orthogonal routes (and their crow's feet) between
-    // columns of tables; edgesep keeps parallel lines from merging.
-    g.setGraph({ rankdir: 'LR', nodesep: 44, ranksep: 130, edgesep: 24 })
-    g.setDefaultEdgeLabel(() => ({}))
-    for (const t of shown) {
-      const s = tableSize(t)
-      g.setNode(t.name, { width: s.w, height: s.h })
-    }
-    for (const fk of fks) {
-      if (shown.some((t) => t.name === fk.to_table) && shown.some((t) => t.name === fk.from_table)) {
-        // Rank the child (FK holder) before the referenced parent (PK) so, in the LR
-        // layout, the child sits left and the parent right — their column anchors
-        // (source on the right, target on the left) then face each other.
-        g.setEdge(fk.from_table, fk.to_table)
-      }
-    }
-    Dagre.layout(g)
+    const shown = visibleTables(diagramTables, included)
+    // related tables by dagre, the rest packed into a wall — the whole diagram
+    // shaped like the canvas (see $lib/er/layout)
+    const rect = paneEl?.getBoundingClientRect()
+    const computed = layoutDiagram(
+      shown.map((t) => {
+        const s = tableSize(t, showAll)
+        return { id: t.name, w: s.w, h: s.h }
+      }),
+      [...fks, ...pendingFks].map((fk) => ({ from: fk.from_table, to: fk.to_table })),
+      { direction, aspect: rect && rect.height ? rect.width / rect.height : 16 / 10 },
+    )
     const saved = (tab.state as { positions?: Record<string, { x: number; y: number }> }).positions ?? {}
     const savedSizes = (tab.state as { sizes?: Record<string, { width: number; height: number }> }).sizes ?? {}
     const pos: Record<string, { x: number; y: number }> = {}
     nodes = shown.map((t) => {
-      const n = g.node(t.name)
-      const s = tableSize(t)
-      // Ưu tiên vị trí đã lưu (persist qua tab.state); nếu chưa có → dùng dagre.
-      const p = saved[t.name] ?? { x: (n?.x ?? 0) - s.w / 2, y: (n?.y ?? 0) - s.h / 2 }
+      // a position the user dragged the table to wins (kept in tab.state)
+      const p = saved[t.name] ?? computed[t.name] ?? { x: 0, y: 0 }
       pos[t.name] = p
-      // Kích thước đã lưu (resize thủ công) — undefined → auto theo nội dung.
+      // a size the user resized the table to — otherwise sized by its content
       const sz = savedSizes[t.name]
-      return { id: t.name, type: 'table', position: p, width: sz?.width, height: sz?.height, data: { table: t, showAll, onResizeEnd: saveLayout } }
+      return {
+        id: t.name,
+        type: 'table',
+        position: p,
+        width: sz?.width,
+        height: sz?.height,
+        data: { table: t, showAll, onResizeEnd: saveLayout, onRemove: () => removeFromDiagram([t.name]), hl, neighbors },
+      }
     })
     // Anchor each edge to the ACTUAL columns: the FK column (child, source) → the
     // referenced PK column (parent, target). The arrowhead sits at the PK end — the
@@ -217,6 +264,37 @@
     tab.state = { ...(tab.state as object), positions: p, sizes: sz }
     tabs.schedulePersist()
   }
+
+  // Take tables OFF the diagram (the database is not touched). Works for a diagram
+  // built by dragging and for the "all tables" view (which then becomes a subset).
+  // Reached by Delete/Backspace on a selected table, the × on its header and the
+  // right-click menu.
+  function removeFromDiagram(names: string[]) {
+    if (!names.length) return
+    const gone = new Set(names)
+    let inc = included
+    const all = diagramTables.map((t) => t.name)
+    for (const n of names) inc = removeTable(inc, all, n)
+    const st = tab.state as { positions?: Record<string, unknown>; sizes?: Record<string, unknown> }
+    const positions = { ...(st.positions ?? {}) }
+    const sizes = { ...(st.sizes ?? {}) }
+    for (const n of names) {
+      delete positions[n]
+      delete sizes[n]
+    }
+    pendingFks = pendingFks.filter((f) => !gone.has(f.from_table) && !gone.has(f.to_table))
+    tab.state = { ...(tab.state as object), included: inc, positions, sizes }
+    nodeMenu = null
+    layout()
+    tabs.schedulePersist()
+  }
+  // Delete/Backspace: remove the selected TABLES from the diagram; never let the key
+  // delete a relationship line (that is a foreign key in the database).
+  async function beforeDelete({ nodes: gone }: { nodes: { id: string }[] }) {
+    removeFromDiagram(gone.map((n) => n.id))
+    return false
+  }
+  let nodeMenu = $state<{ x: number; y: number; id: string } | null>(null)
 
   // Drop a table dragged from the Object Explorer onto the canvas (AUDIT-3 item 1).
   function onDrop(e: DragEvent) {
@@ -276,7 +354,8 @@
       edge: c('--er-edge-color', base.edge),
       pending: c('--success', base.pending),
       pk: c('--sacc-amber', base.pk),
-      fk: c('--muted', base.fk),
+      fk: c('--sacc-blue', base.fk),
+      accent: c('--primary', base.accent),
     }
   }
   function exportSvg(): string {
@@ -287,7 +366,7 @@
       const w = n.measured?.width ?? n.width
       if (w) sizes[n.id] = { w }
     }
-    return toSvg(visibleTables(tables, included), fks, pos, { sizes, pending: pendingFks, showAll, palette: exportPalette() })
+    return toSvg(visibleTables(diagramTables, included), fks, pos, { sizes, pending: pendingFks, showAll, palette: exportPalette() })
   }
 
   // SVG/PNG export. In the desktop app WebView2 can't do a real `<a download>`, so
@@ -367,26 +446,38 @@
   }}
 />
 <div style="flex:1;display:flex;flex-direction:column;min-height:0">
-  <div style="flex:none;display:flex;align-items:center;gap:var(--px-10);padding:var(--px-9) var(--px-14);border-bottom:var(--px-1) solid var(--border);background:var(--surface);flex-wrap:wrap">
-    <span style="font-size:var(--px-12);color:var(--text2);font-weight:600">{schema || 'schema'}</span>
-    <span style="font-size:var(--px-11_5);color:var(--muted)">{summary}</span>
-    <input
-      bind:this={searchEl}
-      bind:value={search}
-      oninput={applySearch}
-      placeholder={kbd('Find table (Ctrl+F)…')}
-      aria-label="Find table"
-      style="width:var(--px-150);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-3) var(--px-8);color:var(--text);font-size:var(--px-11)"
-    />
-    <div style="margin-left:auto;display:flex;gap:var(--px-7)">
-      <span onclick={() => (relOpen = !relOpen)} onkeydown={(e) => e.key === 'Enter' && (relOpen = !relOpen)} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-4) var(--px-10);cursor:pointer">+ Relationship</span>
+  <div class="er-bar">
+    <div class="er-bar-row">
+      <span class="er-bar-schema">{schema || 'schema'}</span>
+      <span class="er-bar-summary">{summary}</span>
+      <div class="er-bar-group" role="group" aria-label="Edit and export" style="margin-left:auto">
+      <button type="button" class="eg-btn" onclick={() => (relOpen = !relOpen)}>+ Relationship</button>
       {#if pendingFks.length}
-        <span onclick={saveToDb} onkeydown={(e) => e.key === 'Enter' && saveToDb()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:#27AE60;color:var(--hex-fff);border-radius:var(--px-6);padding:var(--px-4) var(--px-10);cursor:pointer;font-weight:600">Save to DB ({pendingFks.length})</span>
+        <button type="button" class="eg-btn er-save" onclick={saveToDb}>Save to DB ({pendingFks.length})</button>
       {/if}
-      <span onclick={() => { showAll = !showAll; applyShowAll() }} onkeydown={(e) => e.key === 'Enter' && (showAll = !showAll, applyShowAll())} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-4) var(--px-10);cursor:pointer">{showAll ? 'PK+FK only' : 'Show all columns'}</span>
-      <span onclick={downloadPng} onkeydown={(e) => e.key === 'Enter' && downloadPng()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-4) var(--px-10);cursor:pointer">PNG</span>
-      <span onclick={downloadSvg} onkeydown={(e) => e.key === 'Enter' && downloadSvg()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-4) var(--px-10);cursor:pointer">SVG</span>
-      <span onclick={copyMermaid} onkeydown={(e) => e.key === 'Enter' && copyMermaid()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-6);padding:var(--px-4) var(--px-12);cursor:pointer;font-weight:600">Mermaid</span>
+      <button type="button" class="eg-btn" onclick={() => { showAll = !showAll; applyShowAll() }}>{showAll ? 'PK+FK only' : 'Show all columns'}</button>
+      <button type="button" class="eg-btn" onclick={downloadPng}>PNG</button>
+      <button type="button" class="eg-btn" onclick={downloadSvg}>SVG</button>
+      <button type="button" class="eg-btn primary" onclick={copyMermaid}>Mermaid</button>
+    </div>
+    </div>
+    <div class="er-bar-row">
+      <label class="ds-search sm er-bar-find">
+      <Icon name="search" size={12} />
+      <input bind:this={searchEl} bind:value={search} oninput={applySearch} placeholder={kbd('Find table (Ctrl+F)…')} aria-label="Find table" spellcheck="false" />
+    </label>
+      <div class="er-bar-group" role="group" aria-label="View">
+      <button type="button" class="eg-btn" onclick={() => flowApi?.fitAll()} title="Show the whole diagram">Fit</button>
+      <button type="button" class="eg-btn" onclick={resetLayout} title="Forget dragged positions and sizes and lay the diagram out again">Reset layout</button>
+      <span class="er-seg" role="radiogroup" aria-label="Layout direction">
+        <button type="button" role="radio" aria-checked={direction === 'LR'} class:on={direction === 'LR'} onclick={() => setDirection('LR')} title="Lay out left to right">Horizontal</button>
+        <button type="button" role="radio" aria-checked={direction === 'TB'} class:on={direction === 'TB'} onclick={() => setDirection('TB')} title="Lay out top to bottom">Vertical</button>
+      </span>
+      {#if partitionCount}
+        <button type="button" class="eg-btn" aria-pressed={showPartitions} onclick={togglePartitions} title={showPartitions ? "Hide the partitions of other tables" : "Show the partitions of other tables"}>Partitions ({partitionCount})</button>
+      {/if}
+      <button type="button" class="eg-btn" aria-pressed={showMinimap} onclick={() => setView({ minimap: !showMinimap })} title={showMinimap ? 'Hide the overview map' : 'Show the overview map'}>Map</button>
+    </div>
     </div>
   </div>
   {#if relOpen}
@@ -435,13 +526,20 @@
         {nodeTypes}
         {edgeTypes}
         colorMode={ui.theme}
-        fitView
-        fitViewOptions={{ padding: 0.12 }}
+        minZoom={0.15}
+        maxZoom={2}
         connectionRadius={40}
         connectionLineType={ConnectionLineType.SmoothStep}
         connectionLineStyle="stroke: var(--primary); stroke-width: 2; stroke-dasharray: 6 4"
         proOptions={{ hideAttribution: true }}
         onnodedragstop={saveLayout}
+        deleteKey={['Delete', 'Backspace']}
+        onbeforedelete={beforeDelete}
+        onnodecontextmenu={({ node, event }) => {
+          event.preventDefault()
+          nodeMenu = { x: event.clientX, y: event.clientY, id: node.id }
+        }}
+        onpaneclick={() => (nodeMenu = null)}
         onconnect={onConnect}
         onnodepointerenter={({ node }) => (hl.node = node.id)}
         onnodepointerleave={() => (hl.node = null)}
@@ -450,8 +548,18 @@
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} patternColor="var(--er-grid-dot)" bgColor="var(--bg)" />
         <Controls showLock={false} />
-        <MiniMap pannable zoomable nodeBorderRadius={6} />
+        {#if showMinimap}
+          <MiniMap pannable zoomable nodeBorderRadius={6} width={150} height={96} />
+        {/if}
+        <ErFlowBridge pane={() => paneEl} {fitTick} register={(api) => (flowApi = api)} />
       </SvelteFlow>
+      {#if nodeMenu}
+        {@const m = nodeMenu}
+        <div class="er-menu-backdrop" role="presentation" onmousedown={() => (nodeMenu = null)} oncontextmenu={(e) => { e.preventDefault(); nodeMenu = null }}></div>
+        <div class="er-menu" role="menu" tabindex="-1" style="left:{m.x}px;top:{m.y}px" onkeydown={(e) => e.key === 'Escape' && (nodeMenu = null)}>
+          <button type="button" role="menuitem" onclick={() => removeFromDiagram([m.id])}>Remove “{m.id}” from diagram</button>
+        </div>
+      {/if}
       {#if nodes.length === 0}
         <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:var(--muted);font-size:var(--px-12_5);text-align:center">
           Drag tables from the Explorer here to build the diagram
@@ -462,6 +570,103 @@
 </div>
 
 <style>
+  .er-bar {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--px-7);
+    padding: var(--px-8) var(--px-14);
+    border-bottom: var(--px-1) solid var(--border);
+    background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .er-bar-schema {
+    font-size: var(--px-13);
+    font-weight: 600;
+    color: var(--text);
+  }
+  .er-bar-summary {
+    font-size: var(--px-12);
+    color: var(--muted);
+  }
+  .er-bar-find {
+    width: var(--px-200);
+  }
+  .er-bar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--px-10);
+    flex-wrap: wrap;
+  }
+  .er-bar-group {
+    display: flex;
+    align-items: center;
+    gap: var(--px-6);
+    flex-wrap: wrap;
+  }
+  .er-seg {
+    display: inline-flex;
+    padding: var(--px-2);
+    gap: var(--px-2);
+    border: var(--px-1) solid var(--border2);
+    border-radius: var(--px-7);
+    background: var(--panel);
+  }
+  .er-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text2);
+    font-size: var(--px-11_5);
+    padding: var(--px-3) var(--px-9);
+    border-radius: var(--px-5);
+    cursor: pointer;
+  }
+  .er-seg button.on {
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
+  }
+  .er-bar-group :global(.eg-btn[aria-pressed="true"]) {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border2));
+    background: color-mix(in srgb, var(--primary) 10%, var(--raised));
+  }
+  .er-save {
+    color: var(--success) !important;
+    border-color: color-mix(in srgb, var(--success) 45%, var(--border2)) !important;
+    font-weight: 600;
+  }
+  .er-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+  }
+  .er-menu {
+    position: fixed;
+    z-index: 61;
+    min-width: var(--px-200);
+    padding: var(--px-4);
+    background: var(--surface);
+    border: var(--px-1) solid var(--border2);
+    border-radius: var(--px-8);
+    box-shadow: var(--shadow-md);
+  }
+  .er-menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: var(--px-6) var(--px-10);
+    border: 0;
+    border-radius: var(--px-5);
+    background: transparent;
+    color: var(--text);
+    font-size: var(--px-12_5);
+    cursor: pointer;
+  }
+  .er-menu button:hover {
+    background: var(--hover);
+  }
   /* Canvas chrome in the app's palette (xyflow's defaults are a stark white panel
      in dark mode). The variables are read by xyflow's own stylesheet. */
   .er-canvas {

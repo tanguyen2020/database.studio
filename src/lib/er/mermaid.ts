@@ -13,6 +13,22 @@ export interface ErColumn {
 export interface ErTable {
   name: string
   columns: ErColumn[]
+  /** set when the table is a partition of another (PostgreSQL) — hidden by default */
+  partitionOf?: string
+}
+
+/** The order a table card lists its columns in: the primary key first, then the
+ *  foreign keys (the columns relationships are drawn from), then the rest — each
+ *  group in table order. The canvas and the export both use it. */
+export function orderedColumns(t: ErTable): ErColumn[] {
+  const rank = (c: ErColumn) => (c.pk ? 0 : c.fk ? 1 : 2)
+  return t.columns.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map((x) => x.c)
+}
+
+/** The rows a card shows: every column, or only the key columns ("PK+FK only"). */
+export function cardRows(t: ErTable, showAll = true): ErColumn[] {
+  const cols = orderedColumns(t)
+  return showAll ? cols : cols.filter((c) => c.pk || c.fk)
 }
 
 /** Mermaid định danh: chỉ [A-Za-z0-9_], không bắt đầu bằng số. */
@@ -48,12 +64,16 @@ export function toMermaid(tables: ErTable[], fks: ForeignKey[]): string {
  *  renders at, measured in the app: 1px border, 32px header, 25px per column row,
  *  and the relationship anchors sit 3px outside the card edge. The SVG export
  *  draws with these so it lines up with what was on screen. */
-export const ER_CARD = { border: 1, header: 32, row: 25, anchorOut: 3, padX: 11, minW: 130 } as const
+export const ER_CARD = { border: 1, header: 36, row: 26, anchorOut: 3, padX: 12, badge: 22, minW: 180, maxW: 380 } as const
 
-/** Kích thước 1 node table theo số cột (cho layout + SVG). */
-export function tableSize(t: ErTable): { w: number; h: number } {
-  const w = 200
-  const h = ER_CARD.border * 2 + ER_CARD.header + t.columns.length * ER_CARD.row
+/** Size of a table card — width estimated from its longest name + type (the canvas
+ *  measures the real width; the layout only needs a close guess), height exact. */
+export function tableSize(t: ErTable, showAll = true): { w: number; h: number } {
+  const rows = cardRows(t, showAll)
+  const head = t.name.length * 8 + 70 // name + column count + remove button
+  const body = rows.reduce((m, c) => Math.max(m, c.name.length * 7.2 + c.type.length * 6.2), 0) + ER_CARD.padX * 2 + ER_CARD.badge + 22
+  const w = Math.round(Math.min(ER_CARD.maxW, Math.max(ER_CARD.minW, head, body)))
+  const h = ER_CARD.border * 2 + ER_CARD.header + rows.length * ER_CARD.row
   return { w, h }
 }
 
@@ -72,6 +92,8 @@ export interface ErSvgPalette {
   pending: string
   pk: string
   fk: string
+  /** header tint (the canvas tints the header with the accent colour) */
+  accent: string
 }
 
 export const ER_SVG_LIGHT: ErSvgPalette = {
@@ -86,7 +108,8 @@ export const ER_SVG_LIGHT: ErSvgPalette = {
   edge: '#8a95a8',
   pending: '#27ae60',
   pk: '#b7791f',
-  fk: '#646c7b',
+  fk: '#3b6fd6',
+  accent: '#4f6bed',
 }
 
 export const ER_SVG_DARK: ErSvgPalette = {
@@ -101,7 +124,8 @@ export const ER_SVG_DARK: ErSvgPalette = {
   edge: '#5d6578',
   pending: '#27ae60',
   pk: '#e0b341',
-  fk: '#868d9c',
+  fk: '#7aa2ff',
+  accent: '#6b84ff',
 }
 
 export interface ErSvgOptions {
@@ -117,6 +141,7 @@ export interface ErSvgOptions {
 }
 
 const FONT = "'JetBrains Mono', ui-monospace, Consolas, monospace"
+const UI_FONT = "Inter, 'Segoe UI', system-ui, sans-serif"
 
 /** Sinh SVG standalone từ tables + FKs + vị trí (đã layout). Dùng cho export
  *  SVG/PNG (không phụ thuộc DOM của SvelteFlow). Cards, relationship routes and
@@ -144,8 +169,8 @@ export function toSvg(
   for (const t of tables) {
     const p = pos[t.name]
     if (!p) continue
-    const rows = showAll ? t.columns : t.columns.filter((c) => c.pk || c.fk)
-    const w = Math.max(ER_CARD.minW, opts.sizes?.[t.name]?.w ?? tableSize(t).w)
+    const rows = cardRows(t, showAll)
+    const w = Math.max(ER_CARD.minW, opts.sizes?.[t.name]?.w ?? tableSize(t, showAll).w)
     const h = ER_CARD.border * 2 + ER_CARD.header + rows.length * ER_CARD.row
     cards.set(t.name, { t, x: p.x, y: p.y, w, h, rows })
   }
@@ -228,11 +253,15 @@ export function toSvg(
     const parts: string[] = []
     parts.push(`<rect x="${x}" y="${y}" width="${c.w}" height="${c.h}" rx="10" fill="${pal.card}" filter="url(#er-shadow)"/>`)
     parts.push(`<g clip-path="url(#${clip})">`)
-    // header band + its bottom rule
+    // header band (tinted with the accent, like the canvas) + its bottom rule
     parts.push(`<rect x="${x}" y="${y}" width="${c.w}" height="${ER_CARD.border + ER_CARD.header}" fill="${pal.header}"/>`)
+    parts.push(`<rect x="${x}" y="${y}" width="${c.w}" height="${ER_CARD.border + ER_CARD.header}" fill="${pal.accent}" fill-opacity="0.1"/>`)
     parts.push(`<line x1="${x}" y1="${y + ER_CARD.header + 0.5}" x2="${x + c.w}" y2="${y + ER_CARD.header + 0.5}" stroke="${pal.rowBorder}"/>`)
     parts.push(
-      `<text x="${x + ER_CARD.padX}" y="${y + ER_CARD.border + 21}" fill="${pal.text}" font-size="13" font-weight="700" font-family="${FONT}">${escapeXml(c.t.name)}</text>`,
+      `<text x="${x + ER_CARD.padX}" y="${y + ER_CARD.border + 23}" fill="${pal.text}" font-size="13.5" font-weight="600" font-family="${UI_FONT}">${escapeXml(c.t.name)}</text>`,
+    )
+    parts.push(
+      `<text x="${x + c.w - ER_CARD.padX}" y="${y + ER_CARD.border + 23}" text-anchor="end" fill="${pal.muted}" font-size="11" font-family="${UI_FONT}">${c.t.columns.length}</text>`,
     )
     let ry = y + ER_CARD.border + ER_CARD.header
     c.rows.forEach((col, i) => {
@@ -240,18 +269,19 @@ export function toSvg(
       if (i < c.rows.length - 1) {
         parts.push(`<line x1="${x}" y1="${ry + ER_CARD.row - 0.5}" x2="${x + c.w}" y2="${ry + ER_CARD.row - 0.5}" stroke="${pal.rowBorder}"/>`)
       }
-      // PK / FK marker in the canvas's 14px key slot (text badges travel better
-      // than the canvas emoji in exported files)
+      // PK / FK chip, like the canvas
       if (col.pk || col.fk) {
+        const tone = col.pk ? pal.pk : pal.fk
+        parts.push(`<rect x="${x + ER_CARD.padX}" y="${mid - 7}" width="${ER_CARD.badge - 2}" height="14" rx="3" fill="${tone}" fill-opacity="0.16"/>`)
         parts.push(
-          `<text x="${x + ER_CARD.padX}" y="${mid + 3}" fill="${col.pk ? pal.pk : pal.fk}" font-size="8" font-weight="700" font-family="${FONT}">${col.pk ? 'PK' : 'FK'}</text>`,
+          `<text x="${x + ER_CARD.padX + (ER_CARD.badge - 2) / 2}" y="${mid + 3}" text-anchor="middle" fill="${tone}" font-size="8.5" font-weight="700" font-family="${UI_FONT}">${col.pk ? 'PK' : 'FK'}</text>`,
         )
       }
       parts.push(
-        `<text x="${x + ER_CARD.padX + 20}" y="${mid + 4}" fill="${pal.text}" font-size="12" font-weight="${col.pk ? 600 : 500}" font-family="${FONT}">${escapeXml(col.name)}</text>`,
+        `<text x="${x + ER_CARD.padX + ER_CARD.badge + 6}" y="${mid + 4}" fill="${pal.text}" font-size="12.5" font-weight="${col.pk ? 600 : 400}" font-family="${UI_FONT}">${escapeXml(col.name)}</text>`,
       )
       parts.push(
-        `<text x="${x + c.w - ER_CARD.padX}" y="${mid + 3}" text-anchor="end" fill="${pal.muted}" font-size="10" font-family="${FONT}">${escapeXml(col.type)}</text>`,
+        `<text x="${x + c.w - ER_CARD.padX}" y="${mid + 3.5}" text-anchor="end" fill="${pal.muted}" font-size="10.5" font-family="${FONT}">${escapeXml(col.type)}</text>`,
       )
       ry += ER_CARD.row
     })

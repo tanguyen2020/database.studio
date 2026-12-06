@@ -147,3 +147,39 @@ export function flowPosition(clientX: number, clientY: number, rect: { left: num
     y: (clientY - rect.top - vp.y) / zoom,
   }
 }
+
+/** The viewport a diagram opens at: the whole diagram when it fits at a zoom the
+ *  text can still be read at (centred, never enlarged past 100%); otherwise that
+ *  readable zoom, anchored at the top-left where the related tables are laid out —
+ *  the rest is a drag / scroll away. Shrinking everything to fit made the text
+ *  unreadable on any real schema. */
+export function readableViewport(
+  bounds: { x: number; y: number; width: number; height: number },
+  pane: { width: number; height: number },
+  opts: { minZoom?: number; maxZoom?: number; padding?: number } = {},
+): Viewport {
+  const minZoom = opts.minZoom ?? 0.75
+  const maxZoom = opts.maxZoom ?? 1
+  const pad = opts.padding ?? 32
+  const fit = Math.min((pane.width - pad * 2) / Math.max(1, bounds.width), (pane.height - pad * 2) / Math.max(1, bounds.height))
+  const zoom = Math.min(maxZoom, Math.max(minZoom, fit))
+  if (fit >= minZoom) {
+    return {
+      zoom,
+      x: (pane.width - bounds.width * zoom) / 2 - bounds.x * zoom,
+      y: (pane.height - bounds.height * zoom) / 2 - bounds.y * zoom,
+    }
+  }
+  return { zoom, x: pad - bounds.x * zoom, y: pad - bounds.y * zoom }
+}
+
+/** Tables related to each table (either direction), for "focus on a table". */
+export function neighborsOf(fks: { from_table: string; to_table: string }[]): Record<string, string[]> {
+  const out: Record<string, Set<string>> = {}
+  for (const fk of fks) {
+    if (fk.from_table === fk.to_table) continue
+    ;(out[fk.from_table] ??= new Set()).add(fk.to_table)
+    ;(out[fk.to_table] ??= new Set()).add(fk.from_table)
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]))
+}

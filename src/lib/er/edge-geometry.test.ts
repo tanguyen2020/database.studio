@@ -62,8 +62,8 @@ describe('roundedPath / erRoute', () => {
 describe('cardinality ends', () => {
   it('MANY = three prongs meeting the table + a bar; ONE = two bars, both on the outer side', () => {
     expect(manyEnd(100, 50, 1).match(/M /g)).toHaveLength(4)
-    expect(manyEnd(100, 50, 1)).toContain('M 115 45 L 115 55')
-    expect(manyEnd(100, 50, -1)).toContain('M 85 45 L 85 55')
-    expect(oneEnd(300, 150, -1)).toBe('M 293 145 L 293 155 M 288 145 L 288 155')
+    expect(manyEnd(100, 50, 1)).toContain('M 118 43 L 118 57')
+    expect(manyEnd(100, 50, -1)).toContain('M 82 43 L 82 57')
+    expect(oneEnd(300, 150, -1)).toBe('M 292 143 L 292 157 M 286 143 L 286 157')
   })
 })
