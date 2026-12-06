@@ -228,11 +228,16 @@ pub fn pick_mariadb_package(latest: &Value, p: Platform) -> Result<Package, Stri
     if p.arch != Arch::X64 {
         return Err("MariaDB publishes client builds for x86-64 only — install the client with your package manager.".into());
     }
+    // The release also lists add-on packages for the same platform (e.g.
+    // mariadb-plugin-tidesdb-12.3.4-5.2.1-linux-systemd-x86_64.tar.gz, listed BEFORE
+    // the server bintar) — only the main package mariadb-<version>-… has the client.
+    let main_prefix = format!("mariadb-{version}-");
     let file = files
         .iter()
         .find(|f| {
             let name = f["file_name"].as_str().unwrap_or("");
-            f["os"].as_str() == Some(want_os)
+            name.starts_with(&main_prefix)
+                && f["os"].as_str() == Some(want_os)
                 && f["cpu"].as_str() == Some("x86_64")
                 && !name.contains("debug")
                 && format_of(name).is_some()
@@ -618,6 +623,9 @@ mod tests {
         ]});
         assert_eq!(pick_mariadb_series(&majors).as_deref(), Some("12.3"));
         let latest = json!({ "releases": { "11.8.9": { "files": [
+            // add-on packages come first in a real release — must be skipped
+            { "file_name": "mariadb-plugin-tidesdb-11.8.9-5.2.1-linux-systemd-x86_64.tar.gz", "os": "Linux", "cpu": "x86_64", "file_download_url": "http://x/plugin.tar.gz", "checksum": { "sha256sum": "EE" } },
+            { "file_name": "mariadb-plugin-x-11.8.9-winx64.zip", "os": "Windows", "cpu": "x86_64", "file_download_url": "http://x/plugin.zip", "checksum": { "sha256sum": "FF" } },
             { "file_name": "mariadb-11.8.9-winx64-debugsymbols.zip", "os": "Windows", "cpu": "x86_64", "file_download_url": "http://x/dbg.zip", "checksum": { "sha256sum": "AA" } },
             { "file_name": "mariadb-11.8.9-winx64.msi", "os": "Windows", "cpu": "x86_64", "file_download_url": "http://x/a.msi", "checksum": { "sha256sum": "BB" } },
             { "file_name": "mariadb-11.8.9-winx64.zip", "os": "Windows", "cpu": "x86_64", "file_download_url": "http://downloads.mariadb.org/x/mariadb-11.8.9-winx64.zip", "checksum": { "sha256sum": "830C46" } },
@@ -629,7 +637,9 @@ mod tests {
         assert_eq!(w.url, "https://downloads.mariadb.org/x/mariadb-11.8.9-winx64.zip", "always over https");
         assert_eq!(w.sha256.as_deref(), Some("830c46"));
         assert_eq!(w.version, "11.8.9");
-        assert_eq!(pick_mariadb_package(&latest, LINUX).unwrap().sha256.as_deref(), Some("dd"));
+        let l = pick_mariadb_package(&latest, LINUX).unwrap();
+        assert_eq!(l.file_name, "mariadb-11.8.9-linux-systemd-x86_64.tar.gz");
+        assert_eq!(l.sha256.as_deref(), Some("dd"));
         assert!(pick_mariadb_package(&latest, MAC_ARM).unwrap_err().contains("Homebrew"));
     }
 
