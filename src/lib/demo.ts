@@ -750,7 +750,8 @@ export function demoInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
           : []),
       ])
     case 'load_tabs':
-      return ok(DEMO_TABS)
+      // ?noTabs=1 (demo only): start with no open tabs — used for the README screenshots
+      return ok(new URLSearchParams(globalThis.location?.search ?? '').has('noTabs') ? [] : DEMO_TABS)
     case 'get_app_state':
       return ok(appState[(args?.key as string) ?? ''] ?? null)
     case 'set_app_state':

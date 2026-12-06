@@ -43,6 +43,9 @@
   let menu = $state<PopupPlace>({ top: 0, left: 0, width: 0, maxHeight: 340 })
 
   const selectedLabel = $derived(options.find((o) => o.value === value)?.label ?? '')
+  // as wide as the value it shows (the min-width keeps short ones a usable size) —
+  // without it the field took the browser default of ~20 characters for "app"
+  const fieldSize = $derived(Math.max(6, Math.min(32, (selectedLabel || placeholder).length + 2)))
   const matching = $derived(
     query.trim() === '' ? options : options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase())),
   )
@@ -152,6 +155,7 @@
     aria-haspopup="listbox"
     {disabled}
     value={selectedLabel}
+    size={wide ? undefined : fieldSize}
     placeholder={selectedLabel || placeholder}
     oninput={(e) => { const typed = e.currentTarget.value; e.currentTarget.value = selectedLabel; openMenu(typed) }}
     onclick={() => (open ? close(false) : openMenu())}

@@ -1120,7 +1120,8 @@
   {/if}
 
   <!-- editor toolbar — port dòng 230-262 -->
-  <div style="flex:none;display:flex;align-items:center;gap:var(--px-8);padding:var(--px-7) var(--px-12);border-bottom:var(--px-1) solid var(--border);background:var(--surface)">
+  <!-- wraps on a narrow window instead of pushing Run / Format / Explain out of view -->
+  <div style="flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--px-6) var(--px-8);padding:var(--px-7) var(--px-12);border-bottom:var(--px-1) solid var(--border);background:var(--surface)">
     <!-- connection dropdown — dòng 231-250 -->
     <div style="position:relative">
       <div

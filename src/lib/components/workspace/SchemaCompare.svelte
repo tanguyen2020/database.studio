@@ -711,11 +711,11 @@
 
   /* summary */
   .sc-summary {
-    flex: none; display: flex; align-items: center; gap: var(--px-10);
+    flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--px-10);
     padding: var(--px-12) var(--px-16) var(--px-4);
   }
   .sc-card {
-    display: flex; align-items: center; gap: var(--px-10);
+    flex: none; display: flex; align-items: center; gap: var(--px-10);
     min-width: var(--px-110); padding: var(--px-8) var(--px-14);
     border: var(--px-1) solid var(--border); border-left: var(--px-3) solid var(--tone);
     border-radius: var(--px-8); background: var(--raised); cursor: pointer;
