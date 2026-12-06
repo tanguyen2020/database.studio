@@ -99,8 +99,13 @@ test('row shortcuts: New query opens an editor on that connection; Refresh re-re
   await expect(tree(page, 'c1')).toBeVisible()
   await page.waitForTimeout(500)
   const before = await calls(page, 'list_schemas')
-  await row(page, 'c1').locator('.conn-act[title^="Refresh"]').click()
+  const refresh = row(page, 'c1').locator('.conn-act[aria-label="Refresh tree"]')
+  await refresh.click()
+  // the button shows it is working (spinning, accent colour) until the tree is re-read
+  await expect(refresh).toHaveAttribute('aria-busy', 'true')
+  await expect(refresh.locator('.conn-act-glyph')).toHaveClass(/spinning/)
   await expect.poll(() => calls(page, 'list_schemas')).toBeGreaterThan(before)
+  await expect(refresh).toHaveAttribute('aria-busy', 'false', { timeout: 5000 })
   await expect(tree(page, 'c1')).toBeVisible() // still open after the re-read
 
   const tabsBefore = await page.getByRole('tab').count()
@@ -131,8 +136,9 @@ test('names are never cut: long names widen the list, which scrolls sideways', a
   await t.getByText('Tables', { exact: true }).first().dblclick()
   await expect(t.getByText('students', { exact: true }).first()).toBeVisible()
   // no connection name / host / path and no tree name ends in an ellipsis
+  // (.sr-only spans are read to screen readers only — 1px wide and hidden by design)
   const clipped = await page.evaluate(() =>
-    [...document.querySelectorAll('.conn-name, .conn-sub, [data-embedded-tree] [role="treeitem"] span')]
+    [...document.querySelectorAll('.conn-name, .conn-sub, [data-embedded-tree] [role="treeitem"] span:not(.sr-only)')]
       .filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 1)
       .map((e) => e.textContent),
   )

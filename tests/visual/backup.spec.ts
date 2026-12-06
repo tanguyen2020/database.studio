@@ -391,7 +391,7 @@ test('the database pickers are searchable and drive the file name and the summar
   const dialog = await openFromMenu(page, page.getByRole('treeitem', { name: /\bcurrent$/ }).first(), /^Backup & Restore…$/)
 
   // Backup: type to narrow the list, pick with the keyboard
-  const pick = dialog.getByLabel('Database to back up')
+  const pick = dialog.getByLabel('Database to back up', { exact: true })
   await expect(pick).toHaveAttribute('placeholder', 'app')
   await pick.click()
   await pick.fill('ana')
@@ -404,7 +404,7 @@ test('the database pickers are searchable and drive the file name and the summar
 
   // Restore: the same searchable picker
   await dialog.getByRole('tab', { name: /Restore/ }).click()
-  const into = dialog.getByLabel('Restore into')
+  const into = dialog.getByLabel('Restore into', { exact: true })
   await into.click()
   await into.fill('zzz')
   await expect(page.getByRole('option')).toHaveCount(0)

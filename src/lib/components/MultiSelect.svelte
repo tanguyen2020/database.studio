@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { placePopup, revealInList, type PopupPlace } from '$lib/ui/popup-place'
   // Searchable multi-select (chips) over a fixed option list — for picking one or
   // more existing columns (index / unique / FK columns). Order is preserved (the
   // order you pick = the order in the key). Menu is position:fixed so it escapes
@@ -16,7 +17,7 @@
   let active = $state(0)
   let inputEl = $state<HTMLInputElement>()
   let menuEl = $state<HTMLDivElement>()
-  let menu = $state({ top: 0, left: 0, width: 0 })
+  let menu = $state<PopupPlace>({ top: 0, left: 0, width: 0, maxHeight: 220 })
 
   const avail = $derived(options.filter((o) => !values.includes(o)))
   const filtered = $derived(
@@ -25,8 +26,9 @@
 
   function anchor() {
     if (!inputEl) return
-    const r = inputEl.getBoundingClientRect()
-    menu = { top: r.bottom, left: r.left, width: Math.max(r.width, 160) }
+    // the whole chip box, not just the text input, is the field
+    const r = (inputEl.parentElement ?? inputEl).getBoundingClientRect()
+    menu = placePopup(r, window.innerHeight, 220, { minWidth: 160 })
   }
   function openMenu() {
     if (disabled || open) return
@@ -39,7 +41,7 @@
     if (active > filtered.length - 1) active = Math.max(0, filtered.length - 1)
   })
   $effect(() => {
-    if (open && menuEl) (menuEl.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' })
+    if (open && menuEl) revealInList(menuEl, menuEl.children[active] as HTMLElement | undefined)
   })
   function add(o: string) {
     if (!values.includes(o)) values = [...values, o]
@@ -83,12 +85,14 @@
       const t = ev.target as Node
       if (inputEl && !inputEl.contains(t) && !(t as HTMLElement)?.closest?.('[data-multiselect-menu]')) open = false
     }
-    // close on outer scroll, but keep open when scrolling the menu's own list
+    // the page / dialog scrolled: follow the field; close only once it is off screen
     const onScroll = (ev: Event) => {
       if (menuEl && menuEl.contains(ev.target as Node)) return
-      open = false
+      const r = inputEl?.getBoundingClientRect()
+      if (!r || r.bottom < 0 || r.top > window.innerHeight) open = false
+      else anchor()
     }
-    const close = () => (open = false)
+    const close = () => anchor()
     window.addEventListener('mousedown', down)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', close)
@@ -130,7 +134,7 @@
     role="listbox"
     tabindex="-1"
     data-multiselect-menu
-    style="position:fixed;top:{menu.top}px;left:{menu.left}px;min-width:{menu.width}px;z-index:80;max-height:var(--px-220);overflow:auto;background:var(--surface);border:var(--px-1) solid var(--border2);border-radius:var(--px-6);box-shadow:0 var(--px-8) var(--px-24) var(--rgba-0-0-0-_45)"
+    style="position:fixed;{menu.top != null ? `top:${menu.top}px` : `bottom:${menu.bottom}px`};left:{menu.left}px;min-width:{menu.width}px;z-index:80;max-height:{menu.maxHeight}px;overflow:auto;background:var(--surface);border:var(--px-1) solid var(--border2);border-radius:var(--px-6);box-shadow:0 var(--px-8) var(--px-24) var(--rgba-0-0-0-_45)"
   >
     {#each filtered as o, i (o)}
       <div

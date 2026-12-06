@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from '$lib/components/Icon.svelte'
+  import { placePopup, revealInList, type PopupPlace } from '$lib/ui/popup-place'
   // Searchable single-select dropdown (combobox over a FIXED option list — pick one,
   // no free text). Used where a native <select> would be tedious to scan (many
   // connections / databases). Menu is position:fixed so it escapes container clipping.
@@ -35,8 +37,10 @@
   let query = $state('')
   let active = $state(0)
   let inputEl: HTMLInputElement
+  let searchEl = $state<HTMLInputElement>()
+  const listId = `ss-list-${Math.random().toString(36).slice(2, 9)}`
   let menuEl = $state<HTMLDivElement>()
-  let menu = $state({ top: 0, left: 0, width: 0 })
+  let menu = $state<PopupPlace>({ top: 0, left: 0, width: 0, maxHeight: 340 })
 
   const selectedLabel = $derived(options.find((o) => o.value === value)?.label ?? '')
   const matching = $derived(
@@ -46,28 +50,44 @@
   const hiddenCount = $derived(matching.length - filtered.length)
 
   function anchor() {
-    const r = inputEl.getBoundingClientRect()
-    menu = { top: r.bottom, left: r.left, width: r.width }
+    menu = placePopup(inputEl.getBoundingClientRect(), window.innerHeight, 340, { minWidth: 220 })
   }
-  function openMenu() {
-    if (disabled || open) return
-    anchor()
+  function openMenu(start = '') {
+    if (disabled) return
+    if (!open) {
+      anchor()
+      active = Math.max(0, options.findIndex((o) => o.value === value))
+      open = true
+    }
+    query = start
+    if (start) active = 0
+    // the search box lives in the popup: typing goes there, the field keeps the choice
+    queueMicrotask(() => searchEl?.focus())
+  }
+  function close(refocus: boolean) {
+    open = false
     query = ''
-    active = Math.max(0, options.findIndex((o) => o.value === value))
-    open = true
+    if (refocus) inputEl?.focus({ preventScroll: true })
   }
   // keep `active` within the filtered list, and the highlight scrolled into view
   $effect(() => {
     if (active > filtered.length - 1) active = Math.max(0, filtered.length - 1)
   })
   $effect(() => {
-    if (open && menuEl) (menuEl.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' })
+    if (open && menuEl) revealInList(menuEl, menuEl.querySelectorAll('[role="option"]')[active] as HTMLElement | undefined)
   })
   function choose(o: Option) {
     value = o.value
     onChange?.(o.value)
-    open = false
-    query = ''
+    close(true)
+  }
+  // keys on the closed field: open it (typing a letter starts the search with it)
+  function onFieldKey(e: KeyboardEvent) {
+    if (open) return onKey(e)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ' || e.key === 'F4') {
+      openMenu()
+      e.preventDefault()
+    }
   }
   function onKey(e: KeyboardEvent) {
     if (e.key === 'ArrowDown') {
@@ -85,8 +105,11 @@
         e.preventDefault()
       }
     } else if (e.key === 'Escape' && open) {
-      open = false
+      close(true)
+      e.preventDefault()
       e.stopPropagation()
+    } else if (e.key === 'Tab' && open) {
+      close(false)
     }
   }
 
@@ -96,12 +119,15 @@
       const t = ev.target as Node
       if (inputEl && !inputEl.contains(t) && !(t as HTMLElement)?.closest?.('[data-searchselect-menu]')) open = false
     }
-    // close on outer scroll, but keep open when scrolling the menu's own list
+    // the page / dialog scrolled: follow the field; close only once it is off screen
     const onScroll = (ev: Event) => {
       if (menuEl && menuEl.contains(ev.target as Node)) return
-      open = false
+      if ((ev.target as HTMLElement)?.closest?.('[data-searchselect-menu]')) return
+      const r = inputEl?.getBoundingClientRect()
+      if (!r || r.bottom < 0 || r.top > window.innerHeight) open = false
+      else anchor()
     }
-    const close = () => (open = false)
+    const close = () => anchor()
     window.addEventListener('mousedown', down)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', close)
@@ -113,45 +139,89 @@
   })
 </script>
 
-<span style="position:relative;display:inline-flex;align-items:center;{wide ? 'width:100%' : ''}">
+<!-- The field always shows the current choice. Opening it shows the same popup as
+     every other dropdown (ui/select-search.ts): a search box on top, the chosen row
+     tinted with a check, and "No match" instead of an empty list. -->
+<span class="ss" class:open style="position:relative;display:inline-flex;align-items:center;{wide ? 'width:100%' : ''}">
   <input
     bind:this={inputEl}
     class={legible ? '' : 'mono'}
     {title}
     aria-label={ariaLabel || undefined}
+    aria-expanded={open}
+    aria-haspopup="listbox"
     {disabled}
-    value={open ? query : selectedLabel}
+    value={selectedLabel}
     placeholder={selectedLabel || placeholder}
-    oninput={(e) => { query = e.currentTarget.value; open = true; active = 0; anchor() }}
-    onfocus={openMenu}
-    onclick={openMenu}
-    onkeydown={onKey}
+    oninput={(e) => { const typed = e.currentTarget.value; e.currentTarget.value = selectedLabel; openMenu(typed) }}
+    onclick={() => (open ? close(false) : openMenu())}
+    onkeydown={onFieldKey}
     spellcheck="false"
-    style="background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-7);padding:var(--px-5) var(--px-22) var(--px-5) var(--px-10);{textFont};color:var(--text);outline:none;cursor:pointer;{wide ? 'width:100%' : 'min-width:var(--px-150)'}"
+    autocomplete="off"
+    style="background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-7);padding:var(--px-5) var(--px-22) var(--px-5) var(--px-10);{textFont};color:var(--text);outline:none;cursor:pointer;caret-color:transparent;{wide ? 'width:100%' : 'min-width:var(--px-150)'}"
   />
-  <span class="mono" style="position:absolute;right:var(--px-7);color:var(--muted);font-size:var(--px-9);pointer-events:none">▾</span>
-  {#if open && filtered.length}
+  <span class="ss-chev" aria-hidden="true"><Icon name="chevron-down" size={11} /></span>
+  {#if open}
     <div
-      bind:this={menuEl}
-      role="listbox"
-      tabindex="-1"
+      class="ds-sel-pop"
       data-searchselect-menu
-      style="position:fixed;top:{menu.top}px;left:{menu.left}px;min-width:{menu.width}px;z-index:80;max-height:var(--px-260);overflow:auto;background:var(--surface);border:var(--px-1) solid var(--border2);border-radius:var(--px-6);box-shadow:0 var(--px-8) var(--px-24) var(--rgba-0-0-0-_45)"
+      style="{menu.top != null ? `top:${menu.top}px` : `bottom:${menu.bottom}px`};left:{menu.left}px;min-width:{menu.width}px;max-height:{menu.maxHeight}px"
     >
-      {#each filtered as o, i (o.value ?? o.label)}
-        <div
-          class={legible ? '' : 'mono'}
-          role="option"
-          aria-selected={o.value === value}
-          tabindex="-1"
-          onmousedown={(e) => { e.preventDefault(); choose(o) }}
-          onmouseenter={() => (active = i)}
-          style="padding:var(--px-5) var(--px-12);{textFont};cursor:pointer;white-space:nowrap;color:var(--text);background:{i === active ? 'var(--hover)' : o.value === value ? 'var(--panel)' : 'transparent'}"
-        >{o.label}</div>
-      {/each}
-      {#if hiddenCount > 0}
-        <div class={legible ? '' : 'mono'} style="padding:var(--px-5) var(--px-12);{textFont};color:var(--muted);white-space:nowrap">…{hiddenCount} more — keep typing</div>
-      {/if}
+      <input
+        bind:this={searchEl}
+        bind:value={query}
+        class="ds-sel-search"
+        type="text"
+        placeholder="Search…"
+        spellcheck="false"
+        autocomplete="off"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-label={`Search ${ariaLabel || title || 'options'}`}
+        oninput={() => (active = 0)}
+        onkeydown={onKey}
+      />
+      <div bind:this={menuEl} id={listId} class="ds-sel-list" role="listbox" tabindex="-1" aria-label={`${ariaLabel || title || ""} options`.trim()}>
+        {#each filtered as o, i (o.value ?? o.label)}
+          <div
+            class="ds-sel-opt"
+            class:active={i === active}
+            role="option"
+            aria-selected={o.value === value}
+            tabindex="-1"
+            onmousedown={(e) => { e.preventDefault(); choose(o) }}
+            onmouseenter={() => (active = i)}
+          ><span class="ds-sel-label {legible ? '' : 'mono'}">{o.label}</span></div>
+        {/each}
+        {#if hiddenCount > 0}
+          <div class="ds-sel-empty">…{hiddenCount} more — keep typing</div>
+        {:else if filtered.length === 0}
+          <div class="ds-sel-empty">No match for “{query.trim()}”</div>
+        {/if}
+      </div>
     </div>
   {/if}
 </span>
+
+<style>
+  .ss-chev {
+    position: absolute;
+    right: var(--px-7);
+    display: inline-flex;
+    color: var(--muted);
+    pointer-events: none;
+    transition: transform 0.12s;
+  }
+  .ss.open .ss-chev {
+    transform: rotate(180deg);
+    color: var(--primary);
+  }
+  .ss.open > input {
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 var(--px-3) var(--ring-soft);
+  }
+  .ss > input::placeholder {
+    color: var(--muted);
+  }
+</style>

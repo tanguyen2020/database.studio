@@ -11,7 +11,7 @@
   // Context menu dùng bits-ui (chức năng như connMenu của prototype).
   import { untrack } from 'svelte'
   import * as ContextMenu from '$lib/components/ui/context-menu'
-  import ConnectionIndicator from '$lib/components/ConnectionIndicator.svelte'
+  import { rowAddress, rowDetail, rowTooltip } from '$lib/connections/row-label'
   import SystemIcon from '$lib/components/SystemIcon.svelte'
   import { CATEGORY_ORDER, SYSTEM_ORDER, envMeta } from '$lib/systems'
   import { groupByFolder } from '$lib/connections/grouping'
@@ -528,6 +528,26 @@
       else void openOrToggle(p)
     })
   })
+  // the row's Refresh: spins from the click until the tree has been re-read (and at
+  // least a moment, so a fast local server does not make the click look ignored)
+  let rowRefreshClicked = $state<Record<string, boolean>>({})
+  const treeBusy = (id: string) => !!rowRefreshClicked[id] || !!explorer.treeRefreshing[id]
+  function rowRefresh(p: ProfilePublic) {
+    if (treeBusy(p.id)) return
+    connections.selectedId = p.id
+    setTreeOpen(p.id, true)
+    rowRefreshClicked[p.id] = true
+    setTimeout(() => delete rowRefreshClicked[p.id], 700)
+    explorer.bumpReload(p.id)
+  }
+
+  // the text after a connection's name: status first, else only what the name doesn't say
+  function rowSub(p: ProfilePublic): { text: string | null; tone: string } {
+    if (refreshingId === p.id) return { text: 'Refreshing…', tone: 'var(--primary)' }
+    if (connections.connecting.has(p.id)) return { text: 'Connecting…', tone: 'var(--primary)' }
+    if (connections.connectErrors[p.id] && !p.connected) return { text: `Couldn't connect · ${rowAddress(p)}`, tone: 'var(--error)' }
+    return { text: rowDetail(p, connections.profiles), tone: 'var(--muted)' }
+  }
 </script>
 
 <!-- connection row — dùng chung cho cả 2 chế độ nhóm (theo hệ / theo folder) -->
@@ -553,7 +573,7 @@
         }}
         role="button"
         tabindex="0"
-        style="display:flex;align-items:center;gap:var(--px-9);padding:var(--px-6) var(--px-6) var(--px-6) 0;border-radius:var(--px-7);cursor:pointer;position:relative;margin-bottom:var(--px-1)"
+        style="display:flex;align-items:center;gap:var(--px-7);padding:var(--px-4) var(--px-6) var(--px-4) var(--px-4);border-radius:var(--px-6);cursor:pointer;position:relative;margin-bottom:var(--px-1)"
       >
         {#if unified && hasTree(p)}
           <span
@@ -567,19 +587,20 @@
             title="{openTrees.has(p.id) ? 'Collapse' : 'Expand'} — or double-click the connection, or press {openTrees.has(p.id) ? '←' : '→'}"
           ><Chevron open={openTrees.has(p.id)} size={12} /></span>
         {/if}
-        <ConnectionIndicator system={p.system} />
         {#if refreshingId === p.id}
           <span class="conn-refresh-glyph spinning" style="display:inline-flex;flex:none;color:var(--primary);font-size:var(--px-11)" title="Refreshing — reconnecting and reloading the tree"><Icon name="refresh" size={12} /></span>
         {:else if connections.connecting.has(p.id)}
           <span class="conn-connecting" role="img" aria-label="Connecting" title="Connecting…"></span>
         {:else if connections.connectErrors[p.id] && !p.connected}
-          <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;flex:none;background:var(--error)" title="Not connected — {connections.connectErrors[p.id]}"></span>
+          <span class="conn-dot err" role="img" aria-label="Connection failed" title="Not connected — {connections.connectErrors[p.id]}"></span>
         {:else}
-          <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;flex:none;background:{p.connected ? brandMeta(brandKey(p)).accent : 'var(--sys-orphan-accent)'}" title={p.connected ? `Connected · ${p.latency_ms ?? '–'} ms` : 'Disconnected'}></span>
+          <span class="conn-dot" class:on={p.connected} class:off={!p.connected} role="img" aria-label={p.connected ? 'Connected' : 'Disconnected'} title={p.connected ? `Connected · ${p.latency_ms ?? '–'} ms` : 'Disconnected'}></span>
         {/if}
-        <div class="conn-text" style="flex:1;min-width:0" aria-busy={refreshingId === p.id}>
-          <div class="conn-name" style="font-weight:500;font-size:var(--px-13);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{p.name}</div>
-          <div class="mono conn-sub" style="font-size:var(--px-10_5);margin-top:var(--px-1);color:{refreshingId === p.id || connections.connecting.has(p.id) ? 'var(--primary)' : connections.connectErrors[p.id] && !p.connected ? 'var(--error)' : 'var(--muted)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-conn-sub>{refreshingId === p.id ? 'Refreshing…' : connections.connecting.has(p.id) ? 'Connecting…' : `${connections.connectErrors[p.id] && !p.connected ? "Couldn't connect · " : ''}${p.system === 'sqlite' || p.system === 'duckdb' ? p.sqlite_path || ':memory:' : `${p.host}:${p.port}`}`}</div>
+        <div class="conn-text" style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:baseline;gap:var(--px-8)" aria-busy={refreshingId === p.id} title={rowTooltip(p, brandMeta(brandKey(p)).label)}>
+          <span class="conn-name" style="flex:0 0 auto;max-width:100%;font-weight:500;font-size:var(--px-13);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{p.name}</span>
+          {#if rowSub(p).text}
+            <span class="mono conn-sub" style="flex:0 1 auto;min-width:0;font-size:var(--px-11);color:{rowSub(p).tone};white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-conn-sub>{rowSub(p).text}</span>
+          {/if}
         </div>
         {#if p.ephemeral}
           <span style="flex:none;margin-right:var(--px-6);font-size:var(--px-8_5);font-weight:700;letter-spacing:.04em;padding:var(--px-1) var(--px-5);border-radius:var(--px-4);background:var(--panel);color:var(--muted);border:var(--px-1) solid var(--border)" title="One-off · not saved">1×</span>
@@ -608,24 +629,24 @@
             {/if}
             <span
               class="conn-act"
+              class:busy={treeBusy(p.id)}
               onclick={(e) => {
                 e.stopPropagation()
-                connections.selectedId = p.id
-                setTreeOpen(p.id, true)
-                explorer.bumpReload(p.id)
+                rowRefresh(p)
               }}
               ondblclick={(e) => e.stopPropagation()}
               onkeydown={(e) => {
                 if (e.key === 'Enter') {
                   e.stopPropagation()
-                  explorer.bumpReload(p.id)
+                  rowRefresh(p)
                 }
               }}
               role="button"
               tabindex="-1"
               aria-label="Refresh tree"
-              title="Refresh — read the tree again"
-            ><Icon name="refresh" size={12} /></span>
+              aria-busy={treeBusy(p.id)}
+              title={treeBusy(p.id) ? 'Refreshing…' : 'Refresh — read the tree again'}
+            ><span class="conn-act-glyph" class:spinning={treeBusy(p.id)}><Icon name="refresh" size={12} /></span></span>
           </span>
         {/if}
         <span style="flex:none;margin-right:var(--px-7);font-size:var(--px-8_5);font-weight:700;letter-spacing:.04em;padding:var(--px-1) var(--px-5);border-radius:var(--px-4);background:var(--env-{envKey(p.env)}-bg);color:var(--env-{envKey(p.env)}-fg)">{envMeta(p.env).label}</span>
@@ -672,7 +693,7 @@
         <ContextMenu.Item onclick={() => tabs.openSchemaCompare(p.id)}>Compare Schemas…</ContextMenu.Item>
       {/if}
       {#if hasUserMgr(p.system)}
-        <ContextMenu.Item onclick={() => tabs.openUserManager(p.id)}>Users &amp; Privileges…</ContextMenu.Item>
+        <ContextMenu.Item onclick={() => { connections.selectedId = p.id; tabs.openUserManager(p.id) }}>Users &amp; Privileges…</ContextMenu.Item>
       {/if}
       {#if supportsBackup(p.system)}
         <ContextMenu.Item onclick={() => backupWizard.show(p.id, p.system)}>Backup &amp; Restore…</ContextMenu.Item>
@@ -898,7 +919,8 @@
     justify-content: center;
     border-radius: var(--px-5);
   }
-  .conn-refresh-glyph.spinning {
+  .conn-refresh-glyph.spinning,
+  .conn-act-glyph.spinning {
     animation: conn-refresh-spin 900ms linear infinite;
   }
   @keyframes conn-refresh-spin {
@@ -932,7 +954,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin: calc(var(--px-6) * -1) calc(var(--px-5) * -1) calc(var(--px-6) * -1) 0;
+    margin: calc(var(--px-4) * -1) calc(var(--px-3) * -1) calc(var(--px-4) * -1) calc(var(--px-4) * -1);
     cursor: pointer;
     color: var(--text2);
     border-radius: var(--px-4);
@@ -961,6 +983,17 @@
     justify-content: center;
     border-radius: var(--px-5);
     color: var(--muted);
+  }
+  .conn-row .conn-acts:has(.busy) {
+    opacity: 1;
+  }
+  .conn-act.busy {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    cursor: default;
+  }
+  .conn-act-glyph {
+    display: inline-flex;
   }
   .conn-act:hover {
     color: var(--text);

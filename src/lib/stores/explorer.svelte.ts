@@ -82,6 +82,8 @@ class ExplorerStore {
   bumpReload(connId: string) {
     this.reloadTick[connId] = (this.reloadTick[connId] ?? 0) + 1
   }
+  /** connections whose tree is being re-read right now (drives the row's spinning Refresh) */
+  treeRefreshing = $state<Record<string, boolean>>({})
   // NATS: a per-(conn,stream,subject) tick the open subject-messages tab watches so it
   // reloads (→ shows empty) after the sidebar purges that subject's messages.
   natsMsgTick = $state<Record<string, number>>({})

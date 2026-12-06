@@ -811,6 +811,7 @@
     // that state, and this guards the keyboard / programmatic paths too.
     if (!s || !s.connected || refreshingTree) return
     refreshingTree = true
+    explorer.treeRefreshing[s.id] = true
     const startedAt = Date.now()
     try {
       // Security rows (roles/users/logins) sit in their own cache: drop the OPEN
@@ -845,6 +846,7 @@
       const elapsed = Date.now() - startedAt
       if (elapsed < MIN_SPIN_MS) await new Promise((r) => setTimeout(r, MIN_SPIN_MS - elapsed))
       refreshingTree = false
+      delete explorer.treeRefreshing[s.id]
     }
   }
 
@@ -1674,6 +1676,9 @@
     nameColor?: string
     name: string
     meta?: string
+    /** words read to screen readers only (not drawn) — e.g. "database" on a
+     *  database node, whose icon already says it */
+    srMeta?: string
     /** tooltip on the meta text — e.g. WHY a Kafka message count is unknown */
     metaTitle?: string
     /** hover text for the row (defaults to its name) */
@@ -1748,6 +1753,7 @@
       <!-- line-height is pinned to the mono metric the row was built around, so moving the name to the UI face keeps every row exactly the height it was -->
       <span style="font-family:var(--font-main);line-height:var(--px-17);font-size:var(--px-12_5);font-weight:{p.head ? 700 : 500};color:{p.nameColor ?? (sel || p.head ? 'var(--text)' : 'var(--text2)')};flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">{p.name}</span>
       {#if p.locked}<span style="font-size:var(--px-9)" title="System table — read-only">🔒</span>{/if}
+      {#if p.srMeta}<span class="sr-only"> {p.srMeta}</span>{/if}
       <span class="mono" title={p.metaTitle ?? ''} style="font-size:var(--px-10);color:{p.metaTitle ? 'var(--sacc-amber)' : 'var(--muted)'};margin-left:auto;flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">{p.meta ?? ''}</span>
       {#if p.filterable}
         {@const active = hasFolderFilter(p.key) || folderFilterOpen[p.key]}
@@ -2390,7 +2396,8 @@ ${tree.replication}` })}
           icon: schemaNodeIsDatabase ? 'database' : 'schema',
           color: schemaNodeIsDatabase ? C.folder : C.schema,
           name: schema.name,
-          meta: explorer.isLoading(selected.id, `schema:${schema.name}`) ? '…' : schemaNodeIsDatabase ? 'database' : 'schema',
+          meta: explorer.isLoading(selected.id, `schema:${schema.name}`) ? '…' : schemaNodeIsDatabase ? undefined : 'schema',
+          srMeta: schemaNodeIsDatabase ? 'database' : undefined,
           head: true,
           expandable: true,
           onClick: () => expandSchema(schema.name),
@@ -3066,7 +3073,7 @@ ${tree.replication}` })}
               <ContextMenu.Item variant="destructive" onclick={() => dropDatabase(db.name)}>{isDuckdb ? 'Detach Database…' : 'Drop Database…'}</ContextMenu.Item>
             </ContextMenu.Content>
           {/snippet}
-          {@render row({ key: fkey, depth: 0, glyph: '', icon: 'database', color: C.folder, name: db.name, meta: attaching === db.name ? 'attaching…' : 'database', head: true, expandable: true, onClick: () => toggleForeignDb(db.name) }, dbMenu)}
+          {@render row({ key: fkey, depth: 0, glyph: '', icon: 'database', color: C.folder, name: db.name, meta: attaching === db.name ? 'attaching…' : undefined, srMeta: 'database', head: true, expandable: true, onClick: () => toggleForeignDb(db.name) }, dbMenu)}
           {#if expanded.has(fkey) && fcache}
             {#each fcache.schemas ?? [] as fsch (fsch.name)}
               {@const skey = `${fkey}:s:${fsch.name}`}

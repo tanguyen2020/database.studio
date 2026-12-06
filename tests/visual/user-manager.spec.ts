@@ -570,3 +570,25 @@ test('user manager: PG Access tab lists per-database schema privileges', async (
 
   expect(errors, `page errors: ${errors.join('\n')}`).toEqual([])
 })
+
+// A long create form in a short window: the dialog body scrolls, every block keeps
+// its height — the "SQL that will run" preview used to be squeezed to one line.
+test('user manager: create-role preview is never squeezed in a short window', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 700 })
+  await blockRemoteFonts(page)
+  await openManager(page)
+  await page.getByRole('button', { name: 'New role' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('input').first().fill('spec_user')
+  await dialog.getByPlaceholder('Add to groups…').click()
+  await dialog.getByRole('option', { name: 'readonly_group' }).click()
+  const pre = dialog.locator('pre.um-sql')
+  await pre.scrollIntoViewIfNeeded()
+  await expect(pre).toContainText('CREATE ROLE "spec_user"')
+  const m = await pre.evaluate((e) => ({ h: e.clientHeight, sh: e.scrollHeight, lh: parseFloat(getComputedStyle(e).lineHeight) }))
+  // shows its whole text (or at least its 150px cap), never one squeezed line
+  expect(m.h, JSON.stringify(m)).toBeGreaterThanOrEqual(Math.min(m.sh, 150) - 1)
+  expect(m.h).toBeGreaterThan(m.lh * 2)
+  // the body scrolls instead (the footer buttons stay in view)
+  await expect(dialog.getByRole('button', { name: /Create (login|group) role/ })).toBeInViewport()
+})

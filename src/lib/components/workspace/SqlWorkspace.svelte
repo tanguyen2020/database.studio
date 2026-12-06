@@ -192,7 +192,14 @@
   }
 
   let dbPickerKey = $state(0)
+  // After a pick in the Database / Schema dropdown the next thing is typing SQL:
+  // hand the caret back to the editor (once the dropdown has closed).
+  function focusEditorSoon() {
+    requestAnimationFrame(() => editor?.focus())
+  }
+
   function pickDatabase(db: string) {
+    focusEditorSoon()
     if (db === currentDb) return
     // Switching database reopens this tab's connection, which rolls back an open
     // transaction on the server. Make the user finish it first — otherwise the
@@ -208,6 +215,7 @@
   }
 
   function pickSchema(s: string) {
+    focusEditorSoon()
     tab.state.schema = s
     tabs.schedulePersist()
   }
@@ -826,7 +834,17 @@
   $effect(() => {
     if (!editorReady || focusedOnce) return
     focusedOnce = true
-    requestAnimationFrame(() => editor?.focus())
+    requestAnimationFrame(() => {
+      // The editor loads a moment after the tab opens. A tab in the background (or
+      // restored at start-up) must not take focus at all, and if the user has
+      // already put the cursor in a field by then (the Database/Schema dropdown, the
+      // connections search…) leave it there: taking focus would send what they type
+      // into the editor.
+      if (tabs.activeTabId !== tab.id && tabs.activeTabId1 !== tab.id) return
+      const a = document.activeElement as HTMLElement | null
+      if (a && (a.matches('input, textarea, select') || a.isContentEditable)) return
+      editor?.focus()
+    })
   })
 
   // Auto-run once when a tab is opened with autoRun (Execute routine dialog):
@@ -1150,7 +1168,7 @@
                 class:active={i === connActive}
                 class:current={p.id === tab.connectionId}
               >
-                <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;flex:none;background:{p.connected ? brandMeta(brandKey(p)).accent : 'var(--sys-orphan-accent)'}"></span>
+                <span class="conn-dot" class:on={p.connected} class:off={!p.connected} title={p.connected ? 'Connected' : 'Disconnected'}></span>
                 <span style="flex:none;display:flex;align-items:center"><SystemIcon system={brandKey(p)} size={16} /></span>
                 <div style="min-width:0;flex:1 1 auto">
                   <div style="font-size:var(--px-12_5);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{p.name}</div>

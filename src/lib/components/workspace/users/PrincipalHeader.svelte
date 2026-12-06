@@ -27,13 +27,15 @@
 <div class="um-ph">
   <Avatar {name} group={isGroup} size={44} />
   <div class="um-ph-text">
-    <div class="um-ph-name">
-      <b title={name}>{name}</b>
-      {#each allBadges as b (b.label)}
-        <span class="um-badge {b.tone ?? 'muted'}">{b.label}</span>
-      {/each}
-    </div>
+    <b class="um-ph-title" title={name}>{name}</b>
     <span class="um-ph-sub">{subtitle}</span>
+    {#if allBadges.length}
+      <div class="um-ph-badges">
+        {#each allBadges as b (b.label)}
+          <span class="um-badge {b.tone ?? 'muted'}">{b.label}</span>
+        {/each}
+      </div>
+    {/if}
   </div>
   {#if actions}
     <div class="um-ph-actions">{@render actions()}</div>

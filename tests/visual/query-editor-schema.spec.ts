@@ -76,3 +76,26 @@ test('MySQL query editor has no Schema dropdown (database IS the schema)', async
   await expect(page.locator('input[title="Database"]:visible')).toBeVisible()
   await expect(page.locator('input[title="Schema"]:visible')).toHaveCount(0)
 })
+
+// After picking from the Database / Schema dropdown the next thing is typing SQL:
+// the caret goes back to the editor. The search box lives in the dropdown's popup.
+test('picking a database or schema hands the caret back to the editor', async ({ page }) => {
+  await newTabFor(page, '10.0.1.5') // Postgres
+  const focusedEditor = page.locator('.monaco-editor.focused:visible')
+  const db = page.locator('input[title="Database"]:visible')
+  await db.click()
+  const search = page.getByRole('combobox', { name: 'Search Database' })
+  await expect(search).toBeFocused()
+  await search.fill('analy')
+  await search.press('Enter')
+  await expect(db).toHaveValue('analytics')
+  await expect(focusedEditor).toHaveCount(1)
+
+  const schema = page.locator('input[title="Schema"]:visible')
+  await schema.click()
+  await page.getByRole('option', { name: 'reporting', exact: true }).click()
+  await expect(schema).toHaveValue('reporting')
+  await expect(focusedEditor).toHaveCount(1)
+  await page.keyboard.type('select 1')
+  await expect(page.locator('.view-lines:visible')).toContainText('select 1')
+})

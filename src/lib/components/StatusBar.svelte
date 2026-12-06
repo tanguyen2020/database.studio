@@ -1,9 +1,9 @@
 <script lang="ts">
   // Status bar — port 1:1 từ Database Studio.dc.html dòng 1501-1507:
-  // 27px nền --header, dot 7px màu accent (xám orphan khi disconnected) +
+  // 27px nền --header, dot 7px: xanh lá khi connected, vòng xám rỗng khi disconnected +
   // connName + icon hệ + object hiện tại (mono) | latency (mono) + rows (mono).
   import SystemIcon from '$lib/components/SystemIcon.svelte'
-  import { brandKey, brandMeta } from '$lib/brand'
+  import { brandKey } from '$lib/brand'
   import { connections } from '$lib/stores/connections.svelte'
   import { explorer } from '$lib/stores/explorer.svelte'
   import { results } from '$lib/stores/results.svelte'
@@ -24,10 +24,6 @@
   const schemaIsDatabase = $derived(['mysql', 'mariadb', 'clickhouse'].includes(profile?.system ?? ''))
   const runDb = $derived(((tab?.state?.database as string) || profile?.database || '').trim())
 
-  // active.dot (dòng 4649): connected → accent, không thì màu orphan
-  const dot = $derived(
-    profile?.connected ? brandMeta(brandKey(profile)).accent : 'var(--sys-orphan-accent)',
-  )
   // statusLatency (dòng 4819)
   const latency = $derived(
     profile ? (profile.connected ? `${profile.latency_ms ?? '–'}ms` : 'disconnected') : '',
@@ -52,7 +48,7 @@
 
 <div style="flex:none;height:var(--px-27);display:flex;align-items:center;gap:var(--px-14);padding:0 var(--px-14);background:var(--header);border-top:var(--px-1) solid var(--border);font-size:var(--px-11);color:var(--text2)">
   <span style="display:flex;align-items:center;gap:var(--px-6)">
-    <span style="width:var(--px-7);height:var(--px-7);border-radius:50%;background:{dot}"></span>
+    <span class="conn-dot" class:on={profile?.connected} class:off={!profile?.connected} title={profile?.connected ? 'Connected' : 'Disconnected'}></span>
     {profile?.name ?? (tab?.systemType === 'orphan' ? '(deleted)' : 'No connection')}
   </span>
   {#if profile}

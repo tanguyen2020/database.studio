@@ -1572,3 +1572,40 @@ select:not([multiple]):not([size])[aria-expanded='true'] {
   font-size: 12.5px;
   color: var(--muted);
 }
+
+/* Connection status dot — one look everywhere (connection list, Switch connection
+   menu, status bar). Connected = solid green, the colour the welcome screen already
+   uses for "Connected"; disconnected = an empty grey ring, so the two differ in
+   shape as well as colour; failed = red. (It used to be the engine's brand colour,
+   which read as "which engine", not "is it connected".) */
+:root {
+  --status-connected: var(--sacc-green);
+}
+.conn-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.conn-dot.on {
+  background: var(--status-connected);
+}
+.conn-dot.off {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+.conn-dot.err {
+  background: var(--error);
+}
+
+/* Background tabs stay mounted (keep-alive) but hidden. `visibility:hidden` on the
+   pane is inherited only until a descendant sets `visibility:visible` itself —
+   SvelteFlow does that on every node, which painted an ER diagram over the Query
+   tab in front of it. Force the whole hidden subtree out of sight and out of the
+   pointer's way (neither changes layout, so measuring still works). */
+[data-tab-pane][data-active='false'] * {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
