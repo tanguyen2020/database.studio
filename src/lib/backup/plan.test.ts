@@ -10,6 +10,7 @@ import {
   folderOf,
   formatDuration,
   formatsFor,
+  needsOpenConnection,
   hasContentChoice,
   joinPath,
   loadToolDir,
@@ -97,5 +98,17 @@ describe('connection id + tool folder (localStorage)', () => {
     expect(loadToolDir('mysql')).toBe('C:\\mysql\\bin') // same client family
     saveToolDir('mysql', '')
     expect(loadToolDir('mariadb')).toBe('')
+  })
+})
+
+describe('needsOpenConnection', () => {
+  it('opens the connection for SSH and for methods that run through it', () => {
+    for (const s of ['postgres', 'mysql', 'mariadb', 'mongodb']) {
+      expect(needsOpenConnection(s, false)).toBe(false)
+      expect(needsOpenConnection(s, true)).toBe(true)
+    }
+    for (const s of ['mssql', 'clickhouse', 'oracle', 'cassandra', 'redis', 'sqlite', 'duckdb']) {
+      expect(needsOpenConnection(s, false)).toBe(true)
+    }
   })
 })

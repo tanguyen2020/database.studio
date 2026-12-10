@@ -233,6 +233,15 @@ async function run(kind: 'backup' | 'restore', connId: string, path: string, o: 
     throw 'pg_dump failed (exit code 1).\n\nThis pg_dump is older than the server. pg_dump must be the same major version as the server or newer — install a newer PostgreSQL client and pick its folder with "Locate…".\n\npg_dump: error: aborting because of server version mismatch\npg_dump: detail: server version: 17.0; pg_dump version: 16.4'
   }
   if (!p.server_side && !/^([a-zA-Z]:[\\/]|\/)/.test(path)) throw `Choose a full path for the backup file (Browse…) — "${path}" is not one.`
+  // `?pgRolesMissing=odoo15,bi`: the file names roles this server lacks — restoring
+  // with ownership fails exactly like psql does; skip / create get past it
+  const missingRoles = demoMissingRoles()
+  const notes: string[] = []
+  if (kind === 'restore' && system === 'postgres' && missingRoles.length) {
+    if (o.createRoles) notes.push(`Created ${missingRoles.length} missing role${missingRoles.length === 1 ? '' : 's'} without login: ${missingRoles.join(', ')}. Give a role a password (and LOGIN) if an application signs in with it.`)
+    else if (o.owner === false) notes.push('Left out 42 ownership / privilege statements — the restored objects belong to app_ro.')
+    else throw `psql failed (exit code 3).\n\nThe database or a role referenced by the backup does not exist on this server. Create it first, or back up with "Include ownership & privileges" turned off.\n\nERROR:  role "${missingRoles[0]}" does not exist`
+  }
   const db = p.database || 'database'
   const verb = kind === 'backup' ? 'Backed up' : 'Restored'
   const how = p.backup_tool?.name ? ` with ${kind === 'backup' ? p.backup_tool.name : p.restore_tools[0]?.name}` : ''
@@ -243,9 +252,13 @@ async function run(kind: 'backup' | 'restore', connId: string, path: string, o: 
     duration_ms: 1840,
     server_side: p.server_side,
     log: '',
-    notes: system === 'cassandra' && kind === 'backup' ? ['Skipped the data of counter table page_views (counters cannot be restored with INSERT).'] : [],
+    notes: system === 'cassandra' && kind === 'backup' ? ['Skipped the data of counter table page_views (counters cannot be restored with INSERT).'] : notes,
     items: system === 'redis' ? 1284 : system === 'cassandra' ? 4210 : null,
   }
+}
+
+function demoMissingRoles(): string[] {
+  return (param('pgRolesMissing') ?? '').split(',').map((r) => r.trim()).filter(Boolean)
 }
 
 /** Returns undefined for commands this module does not own. */
@@ -261,6 +274,10 @@ export function backupDemo(cmd: string, args: Record<string, unknown>): unknown 
       return run('backup', String(args.connId ?? ''), String(args.dest ?? ''), (args.options as BackupOptions) ?? {}, (args.onProgress as Emit) ?? null)
     case 'restore_database':
       return run('restore', String(args.connId ?? ''), String(args.src ?? ''), (args.options as BackupOptions) ?? {}, (args.onProgress as Emit) ?? null)
+    case 'backup_pg_roles': {
+      const missing = demoMissingRoles()
+      return { roles: [...new Set(['app_ro', ...missing])].sort(), missing }
+    }
     case 'cancel_backup':
       cancelled.add(String(args.jobId ?? ''))
       return true

@@ -800,3 +800,256 @@ fn pg_dump_progress_counts_to_the_end_in_every_mode() {
         eprintln!("CHK pg_dump other database: {}/{:?}", last.done, last.total);
     })
 }
+
+// ---------------------------------------------------------------------------
+// Backup & Restore of a connection that goes through an SSH tunnel, started
+// while the connection is CLOSED: the job must open it (tunnel included) by
+// itself instead of stopping at "open it first".
+// ---------------------------------------------------------------------------
+
+mod ssh_forward {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use russh::server::{self, Auth, Msg, Server as _, Session};
+    use russh::Channel;
+    use tokio::net::TcpStream;
+
+    /// An in-process sshd that forwards `direct-tcpip` channels, resolving the
+    /// requested `host:port` through `routes` — so `db.internal:5432` exists only
+    /// behind this bastion, exactly like a private database host.
+    #[derive(Clone)]
+    struct Bastion {
+        routes: Arc<HashMap<String, String>>,
+    }
+
+    impl server::Server for Bastion {
+        type Handler = Bastion;
+        fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Bastion {
+            self.clone()
+        }
+    }
+
+    impl server::Handler for Bastion {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+            Ok(if user == "tester" && password == "test123" { Auth::Accept } else { Auth::reject() })
+        }
+
+        async fn channel_open_direct_tcpip(
+            &mut self,
+            channel: Channel<Msg>,
+            host: &str,
+            port: u32,
+            _originator_address: &str,
+            _originator_port: u32,
+            _session: &mut Session,
+        ) -> Result<bool, Self::Error> {
+            let want = format!("{host}:{port}");
+            let Some(addr) = self.routes.get(&want).cloned() else { return Ok(false) };
+            tokio::spawn(async move {
+                if let Ok(mut target) = TcpStream::connect(addr).await {
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+                }
+            });
+            Ok(true)
+        }
+    }
+
+    /// Start the bastion; returns its SSH port.
+    pub async fn start(routes: &[(&str, String)]) -> u16 {
+        let key = russh::keys::PrivateKey::random(
+            &mut russh::keys::ssh_key::rand_core::OsRng,
+            russh::keys::Algorithm::Ed25519,
+        )
+        .unwrap();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            inactivity_timeout: Some(std::time::Duration::from_secs(600)),
+            ..Default::default()
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut srv = Bastion { routes: Arc::new(routes.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()) };
+        tokio::spawn(async move {
+            srv.run_on_socket(config, &listener).await.ok();
+        });
+        port
+    }
+}
+
+#[test]
+fn ssh_backup_opens_a_closed_connection_by_itself() {
+    on_big_stack(async move {
+        use database_studio_lib::connections::profile::SshAuthMethod;
+        use database_studio_lib::storage::crypto;
+
+        let c = GenericImage::new("postgres", "16-alpine")
+            .with_exposed_port(5432.tcp())
+            .with_env_var("POSTGRES_PASSWORD", PASS)
+            .with_env_var("POSTGRES_DB", "testdb")
+            .start()
+            .await
+            .unwrap();
+        let pg_port = c.get_host_port_ipv4(5432).await.unwrap();
+        let ssh_port = ssh_forward::start(&[("db.internal:5432", format!("127.0.0.1:{pg_port}"))]).await;
+        let state = app_state();
+
+        // Seed through a direct connection (not the one under test).
+        connect(&state, profile("seed", SystemType::Postgres, pg_port, "testdb", "postgres"), PASS).await;
+        exec(&state, "seed", "CREATE TABLE via_ssh (id int PRIMARY KEY, v text)").await;
+        exec(&state, "seed", "INSERT INTO via_ssh SELECT g, 'row ' || g FROM generate_series(1, 500) g").await;
+
+        // The connection under test: a database host only the bastion can reach,
+        // saved (as the app stores it) and NOT open.
+        let tunneled = |id: &str, ssh_pass: &str| {
+            let mut p = profile(id, SystemType::Postgres, 5432, "testdb", "postgres");
+            p.name = format!("{id} (via bastion)");
+            p.host = "db.internal".into();
+            p.password_enc = crypto::encrypt(PASS).unwrap();
+            p.ssh = SshConfig {
+                enabled: true,
+                host: "127.0.0.1".into(),
+                port: ssh_port,
+                user: "tester".into(),
+                auth: SshAuthMethod::Password,
+                password_enc: crypto::encrypt(ssh_pass).unwrap(),
+                key_path: String::new(),
+            };
+            p
+        };
+        state.storage.save_connection(&tunneled("hrm", "test123")).unwrap();
+        state.storage.save_connection(&tunneled("hrm-bad", "wrong-password")).unwrap();
+        assert!(!state.registry.is_connected("hrm"), "the connection under test starts closed");
+
+        // Back up — the job opens the connection + tunnel itself.
+        let dest = tmp("ssh-closed.sql");
+        let _ = std::fs::remove_file(&dest);
+        let out = run_backup(&state, "hrm".into(), dest.clone(), opts(|o| o.clean = Some(true)))
+            .await
+            .expect("backup of a closed SSH connection");
+        assert!(state.registry.is_connected("hrm"), "the backup opened the connection");
+        let sql = std::fs::read_to_string(&dest).unwrap();
+        assert!(sql.contains("via_ssh") && sql.contains("row 500"), "the dump came through the tunnel ({} bytes)", sql.len());
+        eprintln!("CHK backup via SSH from a closed connection: {} ({:?} bytes)", out.message, out.bytes);
+
+        // Restore — closed again first; the job reopens it.
+        exec(&state, "seed", "DELETE FROM via_ssh WHERE id > 10").await;
+        state.registry.disconnect("hrm").await.unwrap();
+        assert!(!state.registry.is_connected("hrm"));
+        run_restore(&state, "hrm".into(), dest.clone(), opts(|o| o.clean = Some(true)))
+            .await
+            .expect("restore into a closed SSH connection");
+        assert_eq!(n(&exec(&state, "seed", "SELECT count(*) AS n FROM via_ssh").await[0], "n"), 500);
+        eprintln!("CHK restore via SSH into a closed connection: 500 rows back");
+
+        // The tunnel cannot open: say why, write nothing.
+        let bad = tmp("ssh-bad.sql");
+        let _ = std::fs::remove_file(&bad);
+        let err = match run_backup(&state, "hrm-bad".into(), bad.clone(), None).await {
+            Err(e) => e.to_string(),
+            Ok(o) => panic!("a bad SSH password must fail, got {}", o.message),
+        };
+        assert!(err.contains("Could not open") && err.contains("SSH tunnel (tester@127.0.0.1)"), "{err}");
+        assert!(!err.contains("open it first"), "{err}");
+        assert!(!std::path::Path::new(&bad).exists(), "no file left behind");
+        eprintln!("CHK bad SSH password: {err}");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL restore onto a server that lacks the roles the dump names (the
+// user's "role odoo15 does not exist"): Keep fails, Skip and Create restore —
+// for an SQL script (psql) and a custom archive (pg_restore). Bundled tools.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pg_restore_handles_roles_the_server_lacks() {
+    on_big_stack(async move {
+        use database_studio_lib::commands::backup::pg_roles_scan;
+
+        let c = GenericImage::new("postgres", "16-alpine")
+            .with_exposed_port(5432.tcp())
+            .with_env_var("POSTGRES_PASSWORD", PASS)
+            .with_env_var("POSTGRES_DB", "testdb")
+            .start()
+            .await
+            .unwrap();
+        let port = c.get_host_port_ipv4(5432).await.unwrap();
+        let state = app_state();
+        connect(&state, profile("pg", SystemType::Postgres, port, "testdb", "postgres"), PASS).await;
+
+        // the source: objects owned by / granted to roles of their own
+        exec(&state, "pg", "CREATE ROLE odoo15 LOGIN PASSWORD 'x'").await;
+        exec(&state, "pg", "CREATE ROLE \"Report Team\" NOLOGIN").await;
+        exec(&state, "pg", "CREATE TABLE hr_employee (id int PRIMARY KEY, name text)").await;
+        exec(&state, "pg", "INSERT INTO hr_employee SELECT g, 'emp ' || g FROM generate_series(1, 250) g").await;
+        exec(&state, "pg", "ALTER TABLE hr_employee OWNER TO odoo15").await;
+        exec(&state, "pg", "GRANT SELECT ON hr_employee TO \"Report Team\"").await;
+        exec(&state, "pg", "CREATE FUNCTION grant_note() RETURNS text LANGUAGE sql AS $$ SELECT 'GRANT ALL ON x TO not_a_role;' $$").await;
+        exec(&state, "pg", "ALTER FUNCTION grant_note() OWNER TO odoo15").await;
+
+        let plain = tmp("roles.sql");
+        let custom = tmp("roles.dump");
+        run_backup(&state, "pg".into(), plain.clone(), None).await.expect("plain backup");
+        run_backup(&state, "pg".into(), custom.clone(), opts(|o| o.format = Some("custom".into()))).await.expect("custom backup");
+
+        // the target: same server, the roles gone (as on another server)
+        async fn reset(state: &AppState) {
+            exec(state, "pg", "DROP TABLE IF EXISTS hr_employee").await;
+            exec(state, "pg", "DROP FUNCTION IF EXISTS grant_note()").await;
+            for (name, ident) in [("odoo15", "odoo15"), ("Report Team", "\"Report Team\"")] {
+                let exists = exec(state, "pg", &format!("SELECT count(*) AS n FROM pg_roles WHERE rolname = '{name}'")).await;
+                if n(&exists[0], "n") > 0 {
+                    exec(state, "pg", &format!("DROP OWNED BY {ident}")).await;
+                    exec(state, "pg", &format!("DROP ROLE {ident}")).await;
+                }
+            }
+        }
+        reset(&state).await;
+
+        for (file, kind) in [(&plain, "sql"), (&custom, "custom")] {
+            // the dialog's scan: both roles named, both missing; nothing from inside a body
+            let scan = pg_roles_scan(&state, "pg".into(), file.clone(), None, None).await.unwrap();
+            for r in ["Report Team", "odoo15"] {
+                assert!(scan.roles.iter().any(|x| x == r), "{kind}: {r} named: {:?}", scan.roles);
+            }
+            assert!(!scan.roles.iter().any(|x| x == "not_a_role"), "{kind}: a function body is not read: {:?}", scan.roles);
+            assert_eq!(scan.missing.as_deref(), Some(&["Report Team".to_string(), "odoo15".into()][..]), "{kind}: missing");
+
+            // Keep ownership: fails on the missing role, like the user saw
+            let err = match run_restore(&state, "pg".into(), file.clone(), None).await {
+                Err(e) => e.to_string(),
+                Ok(o) => panic!("{kind}: keep ownership must fail on a missing role, got {}", o.message),
+            };
+            assert!(err.contains("does not exist") && (err.contains("odoo15") || err.contains("Report Team")), "{kind}: {err}");
+            reset(&state).await;
+
+            // Skip ownership & privileges: restores, owned by the restoring user
+            let out = run_restore(&state, "pg".into(), file.clone(), opts(|o| o.owner = Some(false))).await.expect("skip");
+            assert_eq!(n(&exec(&state, "pg", "SELECT count(*) AS n FROM hr_employee").await[0], "n"), 250, "{kind} skip rows");
+            let owner = exec(&state, "pg", "SELECT tableowner AS o FROM pg_tables WHERE tablename = 'hr_employee'").await;
+            assert_eq!(owner[0]["o"], "postgres", "{kind} skip owner");
+            assert_eq!(exec(&state, "pg", "SELECT grant_note() AS g").await[0]["g"], "GRANT ALL ON x TO not_a_role;", "{kind}: function body untouched");
+            let roles_now = exec(&state, "pg", "SELECT count(*) AS n FROM pg_roles WHERE rolname IN ('odoo15', 'Report Team')").await;
+            assert_eq!(n(&roles_now[0], "n"), 0, "{kind}: skip creates no role");
+            eprintln!("CHK {kind} skip: {:?}", out.notes);
+            reset(&state).await;
+
+            // Create missing roles: roles appear (no login), owners + grants restored
+            let out = run_restore(&state, "pg".into(), file.clone(), opts(|o| o.create_roles = Some(true))).await.expect("create");
+            assert_eq!(n(&exec(&state, "pg", "SELECT count(*) AS n FROM hr_employee").await[0], "n"), 250, "{kind} create rows");
+            let owner = exec(&state, "pg", "SELECT tableowner AS o FROM pg_tables WHERE tablename = 'hr_employee'").await;
+            assert_eq!(owner[0]["o"], "odoo15", "{kind} create owner");
+            let login = exec(&state, "pg", "SELECT bool_or(rolcanlogin) AS l FROM pg_roles WHERE rolname IN ('odoo15', 'Report Team')").await;
+            assert_eq!(login[0]["l"], false, "{kind}: created roles cannot log in");
+            let g = exec(&state, "pg", "SELECT has_table_privilege('Report Team', 'hr_employee', 'SELECT') AS g").await;
+            assert_eq!(g[0]["g"], true, "{kind}: grant restored");
+            assert!(out.notes.iter().any(|n| n.contains("Created 2 missing roles")), "{kind}: {:?}", out.notes);
+            eprintln!("CHK {kind} create: {:?}", out.notes);
+            reset(&state).await;
+        }
+    });
+}

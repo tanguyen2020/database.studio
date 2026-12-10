@@ -254,6 +254,14 @@ export function sizeLabel(bytes: number | null | undefined): string {
 // connections
 // ---------------------------------------------------------------------------
 
+/** Does a backup/restore need the connection open? A pg_dump / mysqldump /
+ *  mongodump straight to the server does not; over SSH the tool needs the
+ *  tunnel's local port, and every other method runs through the connection.
+ *  Mirrors `needs_live_connection` in commands/backup.rs. */
+export function needsOpenConnection(system: string, ssh: boolean): boolean {
+  return ssh || !['postgres', 'mysql', 'mariadb', 'mongodb'].includes(system)
+}
+
 export function baseConnectionId(id: string): string {
   return id.split('#')[0].split('::')[0]
 }

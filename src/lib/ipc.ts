@@ -949,6 +949,8 @@ export interface BackupOptions {
   jobId?: string
   singleTransaction?: boolean
   asDatabase?: string
+  /** PostgreSQL restore: create the roles the backup names that the server lacks */
+  createRoles?: boolean
 }
 export interface BackupOutcome {
   message: string
@@ -962,6 +964,13 @@ export interface BackupOutcome {
 }
 export const backupPlan = (connId: string, database?: string, toolDir?: string) =>
   invoke<BackupPlan>('backup_plan', { connId, database: database ?? null, toolDir: toolDir ?? null })
+/** The roles a PostgreSQL backup file names, and which this server lacks (null: could not check). */
+export interface PgRolesScan {
+  roles: string[]
+  missing: string[] | null
+}
+export const backupPgRoles = (connId: string, src: string, database?: string, toolDir?: string) =>
+  invoke<PgRolesScan>('backup_pg_roles', { connId, src, database: database ?? null, toolDir: toolDir ?? null })
 /** Live progress of a backup / restore (commands/backup.rs BackupProgress). */
 export interface BackupProgress {
   jobId: string

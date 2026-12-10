@@ -51,6 +51,10 @@ pub struct BackupOptions {
     pub single_transaction: Option<bool>,
     /// ClickHouse: restore under another database name.
     pub as_database: Option<String>,
+    /// PostgreSQL restore: create the roles the backup refers to that the server
+    /// lacks (`CREATE ROLE … NOLOGIN`) before restoring. (Skipping ownership and
+    /// privileges instead is `owner: false`.)
+    pub create_roles: Option<bool>,
 }
 
 impl BackupOptions {
@@ -1096,12 +1100,280 @@ pub fn parse_redis_line(line: &str) -> Result<Option<RedisDumpEntry>, String> {
 }
 
 // ---------------------------------------------------------------------------
+// PostgreSQL: roles a dump refers to (ownership / privileges)
+// ---------------------------------------------------------------------------
+//
+// A pg_dump keeps `ALTER … OWNER TO r;`, `GRANT … TO r;`, `REVOKE … FROM r;`
+// and `ALTER DEFAULT PRIVILEGES FOR ROLE r …` — each on one line at column 0.
+// Roles are cluster objects, so a database dump never carries them: on another
+// server those lines fail with `role "r" does not exist`. Restore can then skip
+// them (objects end up owned by the restoring user) or create the missing roles.
+
+/// Where a line of a plain pg_dump script sits: inside a COPY data block, inside
+/// a dollar-quoted body (`$$ … $$`, `$_$ … $_$`), or in ordinary SQL.
+#[derive(Debug, Default, Clone)]
+pub struct PgScriptState {
+    in_copy: bool,
+    dollar: Option<String>,
+}
+
+impl PgScriptState {
+    /// Feed one line (without its line break); returns true when the line is
+    /// ordinary SQL at statement level (not data, not inside a body).
+    pub fn sql_line(&mut self, line: &str) -> bool {
+        if self.in_copy {
+            if line == "\\." {
+                self.in_copy = false;
+            }
+            return false;
+        }
+        let was_body = self.dollar.is_some();
+        self.track_dollars(line);
+        if was_body {
+            return false;
+        }
+        let t = line.trim_end();
+        if t.starts_with("COPY ") && t.ends_with("FROM stdin;") {
+            self.in_copy = true;
+        }
+        // the line began at statement level (it may open a body that goes on)
+        true
+    }
+
+    fn track_dollars(&mut self, line: &str) {
+        let b = line.as_bytes();
+        let mut i = 0;
+        let mut in_str = false;
+        while i < b.len() {
+            let c = b[i];
+            if self.dollar.is_none() && c == b'\'' {
+                in_str = !in_str;
+                i += 1;
+                continue;
+            }
+            if c == b'-' && !in_str && self.dollar.is_none() && b.get(i + 1) == Some(&b'-') {
+                return; // comment to end of line
+            }
+            if c == b'$' && !in_str {
+                // $tag$ — tag = [A-Za-z0-9_]*, not starting with a digit
+                let mut j = i + 1;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                    j += 1;
+                }
+                if j < b.len() && b[j] == b'$' && !(j > i + 1 && b[i + 1].is_ascii_digit()) {
+                    let tag = &line[i..=j];
+                    match &self.dollar {
+                        None => self.dollar = Some(tag.to_string()),
+                        Some(open) if open == tag => self.dollar = None,
+                        _ => {}
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+/// A statement-level line that only sets ownership or privileges.
+pub fn pg_is_ownership_line(line: &str) -> bool {
+    let t = line.trim_end();
+    if !t.ends_with(';') {
+        return false;
+    }
+    let up = t.to_ascii_uppercase();
+    (up.starts_with("ALTER ") && up.contains(" OWNER TO "))
+        || up.starts_with("GRANT ")
+        || up.starts_with("REVOKE ")
+        || up.starts_with("ALTER DEFAULT PRIVILEGES ")
+        || up.starts_with("SET SESSION AUTHORIZATION ")
+}
+
+/// Role names in a comma list (`r1, "My Role", PUBLIC WITH GRANT OPTION`),
+/// without PUBLIC / CURRENT_USER and friends.
+fn pg_role_list(s: &str) -> Vec<String> {
+    // split on commas outside double quotes
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in s.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if c == ',' && !quoted {
+            items.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    items.push(cur);
+    let mut out = Vec::new();
+    for item in items {
+        let item = item.trim();
+        let (name, was_quoted) = if let Some(rest) = item.strip_prefix('"') {
+            // "My ""Role""" — up to the closing quote
+            let mut name = String::new();
+            let mut chars = rest.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '"' {
+                    if chars.peek() == Some(&'"') {
+                        name.push('"');
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                } else {
+                    name.push(c);
+                }
+            }
+            (name, true)
+        } else {
+            // a bare name ends at whitespace: "r WITH GRANT OPTION" → r
+            (item.split_whitespace().next().unwrap_or("").trim_end_matches(';').to_string(), false)
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let up = name.to_ascii_uppercase();
+        if !was_quoted && matches!(up.as_str(), "PUBLIC" | "CURRENT_USER" | "SESSION_USER" | "CURRENT_ROLE" | "GROUP") {
+            continue;
+        }
+        // the server folds an unquoted name to lower case
+        out.push(if was_quoted { name } else { name.to_lowercase() });
+    }
+    out
+}
+
+/// Last ` KW ` (case-insensitive) outside double quotes, byte offset after it.
+fn after_last_kw(line: &str, kw: &str) -> Option<usize> {
+    let up = line.to_ascii_uppercase();
+    let pat = format!(" {kw} ");
+    let mut found = None;
+    let mut quoted = false;
+    let b = up.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'"' {
+            quoted = !quoted;
+        } else if !quoted && up[i..].starts_with(&pat) {
+            found = Some(i + pat.len());
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Roles one statement-level line refers to.
+pub fn pg_line_roles(line: &str) -> Vec<String> {
+    let t = line.trim_end().trim_end_matches(';');
+    let up = t.to_ascii_uppercase();
+    let mut out = Vec::new();
+    if up.starts_with("ALTER DEFAULT PRIVILEGES ") {
+        if let Some(i) = up.find(" FOR ROLE ").or_else(|| up.find(" FOR USER ")) {
+            let rest = &t[i + 10..];
+            let end = rest.to_ascii_uppercase().find(" IN SCHEMA ")
+                .or_else(|| rest.to_ascii_uppercase().find(" GRANT "))
+                .or_else(|| rest.to_ascii_uppercase().find(" REVOKE "))
+                .unwrap_or(rest.len());
+            out.extend(pg_role_list(&rest[..end]));
+        }
+        if let Some(i) = after_last_kw(t, "TO").or_else(|| after_last_kw(t, "FROM")) {
+            out.extend(pg_role_list(&t[i..]));
+        }
+    } else if up.starts_with("ALTER ") {
+        if let Some(i) = after_last_kw(t, "OWNER TO") {
+            out.extend(pg_role_list(&t[i..]));
+        }
+    } else if up.starts_with("GRANT ") || up.starts_with("REVOKE ") {
+        let kw = if up.starts_with("GRANT ") { "TO" } else { "FROM" };
+        if let Some(i) = after_last_kw(t, kw) {
+            let grantees = &t[i..];
+            // "GRANTED BY x" trails the grantee list
+            let g_up = grantees.to_ascii_uppercase();
+            let g = g_up.find(" GRANTED BY ").map(|j| &grantees[..j]).unwrap_or(grantees);
+            out.extend(pg_role_list(g));
+            if after_last_kw(t, "ON").is_none() {
+                // role membership: GRANT parent TO child
+                let start = if up.starts_with("GRANT ") { 6 } else { 7 };
+                let head = &t[start..i - kw.len() - 2];
+                let head = head.trim_start_matches(|c: char| c.is_whitespace());
+                let head = head.strip_prefix("ADMIN OPTION FOR ").unwrap_or(head);
+                out.extend(pg_role_list(head));
+            }
+        }
+    } else if up.starts_with("SET SESSION AUTHORIZATION ") {
+        out.extend(pg_role_list(&t[26..]).into_iter().map(|r| r.trim_matches('\'').to_string()));
+    }
+    out
+}
+
+/// Every role a plain pg_dump script refers to, sorted and unique.
+pub fn pg_script_roles<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut st = PgScriptState::default();
+    let mut set = std::collections::BTreeSet::new();
+    for line in lines {
+        if st.sql_line(line) && pg_is_ownership_line(line) {
+            set.extend(pg_line_roles(line));
+        }
+    }
+    set.into_iter().collect()
+}
+
+// ---------------------------------------------------------------------------
 // tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pg_roles_are_read_from_ownership_and_privilege_lines() {
+        let dump = "\
+SET statement_timeout = 0;
+CREATE TABLE public.t (id integer);
+ALTER TABLE public.t OWNER TO odoo15;
+ALTER SCHEMA app OWNER TO \"Odoo App\";
+GRANT SELECT,INSERT ON TABLE public.t TO reporter, \"Read Only\" WITH GRANT OPTION;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT ALL ON SCHEMA public TO CURRENT_USER;
+GRANT odoo15 TO etl_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE owner_role IN SCHEMA public GRANT SELECT ON TABLES TO bi;
+COPY public.t (id) FROM stdin;
+GRANT ALL ON TABLE x TO data_not_sql;
+\\.
+CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+GRANT ALL ON TABLE y TO inside_body;
+END;
+$$;
+ALTER FUNCTION public.f() OWNER TO Mixed_Case;
+";
+        assert_eq!(
+            pg_script_roles(dump.lines()),
+            vec!["Odoo App", "Read Only", "bi", "etl_user", "mixed_case", "odoo15", "owner_role", "reporter"]
+        );
+    }
+
+    #[test]
+    fn pg_ownership_lines_are_only_statement_level_grants_and_owners() {
+        assert!(pg_is_ownership_line("ALTER TABLE public.t OWNER TO odoo15;"));
+        assert!(pg_is_ownership_line("GRANT ALL ON TABLE public.t TO odoo15;"));
+        assert!(pg_is_ownership_line("REVOKE ALL ON SCHEMA public FROM PUBLIC;"));
+        assert!(pg_is_ownership_line("ALTER DEFAULT PRIVILEGES FOR ROLE a GRANT SELECT ON TABLES TO b;"));
+        assert!(!pg_is_ownership_line("ALTER TABLE public.t ADD COLUMN owner_to text;"));
+        assert!(!pg_is_ownership_line("CREATE TABLE grants (id int);"));
+        // a body line is never statement level
+        let mut st = PgScriptState::default();
+        assert!(st.sql_line("CREATE FUNCTION f() RETURNS void AS $_$"));
+        assert!(!st.sql_line("GRANT ALL ON t TO x;"));
+        assert!(!st.sql_line("$_$ LANGUAGE sql;"));
+        assert!(st.sql_line("GRANT ALL ON t TO x;"));
+        // a quoted '$$' does not open a body
+        assert!(st.sql_line("SELECT '$$';"));
+        assert!(st.sql_line("GRANT ALL ON t TO x;"));
+    }
 
     fn t() -> BackupTarget {
         BackupTarget { host: "127.0.0.1".into(), port: 5432, database: "app".into(), user: "u".into() }

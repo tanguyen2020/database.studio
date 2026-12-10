@@ -19,6 +19,8 @@
   import { brandKey, brandMeta, hasFlavors } from '$lib/brand'
   import '$lib/components/workspace/users/um.css'
   import { backupJobs } from '$lib/stores/backupJobs.svelte'
+  import { ui } from '$lib/stores/ui.svelte'
+  import { explainConnectError } from '$lib/connection/connect-error'
   import {
     baseConnectionId,
     databaseLabel,
@@ -31,6 +33,7 @@
     hasContentChoice,
     joinPath,
     loadToolDir,
+    needsOpenConnection,
     restoreImpact,
     restoreToggles,
     saveToolDir,
@@ -53,12 +56,17 @@
   let plan = $state<ipc.BackupPlan | null>(null)
   let planLoading = $state(false)
   let planError = $state('')
+  // The job needs the connection open (SSH tunnel, or a method that runs through
+  // it): the dialog opens it instead of failing later with "open it first".
+  let opening = $state(false)
+  let openError = $state('')
   let toolDir = $state('')
   let toolDirDraft = $state('')
   let showToolDir = $state(false)
 
   const base = $derived(baseConnectionId(connId))
   const profile = $derived(connections.byId(base))
+  const openFailure = $derived(openError && profile ? explainConnectError(profile, openError) : null)
   // ScyllaDB / Valkey connections wear their own brand (same engine and backup path)
   const brand = $derived(hasFlavors(system) ? brandKey(profile ?? { system }) : system)
   const meta = $derived(brandMeta(brand))
@@ -117,6 +125,71 @@
   let restoreDb = $state('')
   let rClean = $state(false)
   let rSingle = $state(false)
+
+  // PostgreSQL: roles are server-wide, so a dump never carries them — its
+  // OWNER TO / GRANT lines fail on a server that lacks a role they name.
+  type RolesMode = 'keep' | 'skip' | 'create'
+  const ROLE_MODES: { id: RolesMode; title: string; desc: string; icon: 'users' | 'shield' | 'user' }[] = [
+    { id: 'keep', title: 'Keep ownership', desc: 'Owners and grants stay as in the backup. Every role it names must exist on this server.', icon: 'users' },
+    { id: 'skip', title: 'Skip ownership & privileges', desc: 'Leave out OWNER TO, GRANT and REVOKE — the restored objects belong to the user you connect as.', icon: 'shield' },
+    { id: 'create', title: 'Create missing roles', desc: 'Create the roles this server lacks (without login), then restore owners and grants as they were. Needs CREATEROLE.', icon: 'user' },
+  ]
+  let rRoles = $state<RolesMode>('keep')
+  let rolesTouched = false
+  let rolesScan = $state<ipc.PgRolesScan | null>(null)
+  let rolesScanning = $state(false)
+  let rolesScanError = $state('')
+  let rolesGen = 0
+  const missingRoles = $derived(rolesScan?.missing ?? [])
+
+  function pickRoles(m: RolesMode) {
+    rRoles = m
+    rolesTouched = true
+  }
+
+  /** Read the roles the chosen file names, and which this server lacks. */
+  async function scanRoles(file: string) {
+    const gen = ++rolesGen
+    rolesScanning = true
+    rolesScanError = ''
+    try {
+      // "missing" is read from the server: open the connection when closed
+      const p = connections.byId(base)
+      if (p && !p.connected) await connections.connect(base)
+      const scan = await ipc.backupPgRoles(connId, file, restoreDb || database || undefined, toolDir || undefined)
+      if (gen !== rolesGen) return
+      rolesScan = scan
+      // the file names roles this server lacks: "keep" would fail — pick the
+      // choice that always works unless the user already chose
+      if (!rolesTouched && scan.missing?.length && rRoles === 'keep') rRoles = 'skip'
+    } catch (e) {
+      if (gen !== rolesGen) return
+      rolesScan = null
+      rolesScanError = String(e)
+    } finally {
+      if (gen === rolesGen) rolesScanning = false
+    }
+  }
+
+  // re-read when the file (or the target database) changes
+  let rolesTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    const file = src.trim()
+    const active = dlgOpen && tab === 'restore' && system === 'postgres' && !!plan && !!file
+    void restoreDb
+    clearTimeout(rolesTimer)
+    if (!active) {
+      untrack(() => {
+        rolesGen++
+        rolesScan = null
+        rolesScanning = false
+        rolesScanError = ''
+      })
+      return
+    }
+    rolesTimer = setTimeout(() => untrack(() => void scanRoles(file)), 350)
+    return () => clearTimeout(rolesTimer)
+  })
   let asDatabase = $state('')
   /** SQL Server: restore a .bak on the server, or a .bacpac from this computer. */
   let rSource = $state<'server' | 'local'>('server')
@@ -152,6 +225,9 @@
     rSource = 'server'
     rClean = false
     rSingle = false
+    rRoles = 'keep'
+    rolesTouched = false
+    rolesScan = null
     content = 'schema'
     // mysqldump adds DROP TABLE by default; pg_dump does not.
     clean = system === 'mysql' || system === 'mariadb'
@@ -164,6 +240,8 @@
     showToolDir = false
     plan = null
     databases = []
+    planError = ''
+    if (!(await ensureOpen())) return
     await loadPlan()
     // (TS narrowed `plan` to null above; loadPlan has set it since.)
     const loaded = plan as ipc.BackupPlan | null
@@ -171,6 +249,25 @@
     restoreDb = database
     dest = suggestedDest()
     void loadDatabases()
+  }
+
+  /** Open the connection when this job needs it open and it is closed. */
+  async function ensureOpen(): Promise<boolean> {
+    openError = ''
+    const p = connections.byId(base)
+    if (!p || p.connected || !needsOpenConnection(system, !!p.ssh?.enabled)) return true
+    opening = true
+    try {
+      const ok = await connections.connect(base)
+      if (!ok) openError = connections.connectErrors[base] ?? 'The connection could not be opened.'
+      return ok
+    } finally {
+      opening = false
+    }
+  }
+
+  function editConnection() {
+    if (profile) ui.formProfile = { ...profile }
   }
 
   async function loadPlan() {
@@ -272,11 +369,23 @@
 
   // ---- run -----------------------------------------------------------------
   /** DuckDB backs up the database its connection sits in — attach the picked one. */
-  async function execConn(db: string): Promise<string> {
-    if (system === 'duckdb' && db && plan && db !== plan.database) {
-      return ipc.attachDatabase(base, db)
+  /** The connection may have been closed since the dialog opened it: reopen it
+   *  before the job starts (the progress window shows the reason if it can't). */
+  async function openFor(sys: string, owner: string) {
+    const p = connections.byId(owner)
+    if (!p || p.connected || !needsOpenConnection(sys, !!p.ssh?.enabled)) return
+    if (!(await connections.connect(owner))) {
+      throw new Error(connections.connectErrors[owner] ?? 'The connection could not be opened.')
     }
-    return connId
+  }
+
+  /** The connection id the job runs on, decided now (the dialog may be reopened
+   *  on another connection while the job runs) and resolved when the job starts. */
+  function connFor(db: string): () => Promise<string> {
+    const attach = system === 'duckdb' && !!db && !!plan && db !== plan.database
+    const home = base
+    const id = connId
+    return async () => (attach ? ipc.attachDatabase(home, db) : id)
   }
 
   const backupBlocked = $derived(
@@ -303,7 +412,8 @@
       disk: sys === 'clickhouse' ? disk : undefined,
       toolDir: toolDir || undefined,
     }
-    const conn = execConn(target)
+    const conn = connFor(target)
+    const home = base
     backupJobs.start({
       kind: 'backup',
       system: sys,
@@ -312,7 +422,10 @@
       target: shown,
       canStop: true,
       restoreFrom: (o) => ({ path: sys === 'clickhouse' ? fileName(path) : o.path, database: db }),
-      run: async (jobId, onProgress) => ipc.backupDatabase(await conn, path, { ...options, jobId }, onProgress),
+      run: async (jobId, onProgress) => {
+        await openFor(sys, home)
+        return ipc.backupDatabase(await conn(), path, { ...options, jobId }, onProgress)
+      },
     })
     backupWizard.close()
   }
@@ -335,11 +448,13 @@
       clean: restoreToggles(sys, bacpac).some((t) => t.key === 'clean') ? rClean : undefined,
       format: bacpac ? 'bacpac' : undefined,
       singleTransaction: sys === 'postgres' ? rSingle : undefined,
+      owner: sys === 'postgres' && rRoles === 'skip' ? false : undefined,
+      createRoles: sys === 'postgres' && rRoles === 'create' ? true : undefined,
       asDatabase: (sys === 'clickhouse' || bacpac) && asDatabase.trim() ? asDatabase.trim() : undefined,
       disk: sys === 'clickhouse' ? disk : undefined,
       toolDir: toolDir || undefined,
     }
-    const conn = execConn(target)
+    const conn = connFor(target)
     backupJobs.start({
       kind: 'restore',
       system: sys,
@@ -348,7 +463,10 @@
       target: shown,
       // a SQL Server RESTORE cannot be stopped safely once it starts
       canStop: !(sys === 'mssql' && !bacpac),
-      run: async (jobId, onProgress) => ipc.restoreDatabase(await conn, path, { ...options, jobId }, onProgress),
+      run: async (jobId, onProgress) => {
+        await openFor(sys, owner)
+        return ipc.restoreDatabase(await conn(), path, { ...options, jobId }, onProgress)
+      },
       onDone: () => {
         // What the Explorer shows for this connection is stale now.
         explorer.invalidate(owner)
@@ -415,7 +533,28 @@
       </div>
 
       <div class="um-dlg-body bk-body">
-        {#if planLoading && !plan}
+        {#if opening}
+          <div class="bk-muted" role="status" data-backup-opening>
+            <span class="um-spin bk-ico"><Icon name="refresh" size={13} /></span>
+            Opening {profile?.name ?? 'the connection'}{#if profile?.ssh?.enabled}{' '}through the SSH tunnel ({profile.ssh.user}@{profile.ssh.host}){/if}…
+          </div>
+        {:else if openFailure}
+          <div class="um-callout danger bk-open-fail" style="margin:0" role="alert" data-backup-open-error>
+            <Icon name="warning" size={15} />
+            <div class="bk-open-text">
+              <b>{openFailure.title}</b>
+              <span>{openFailure.detail} The {tab === 'restore' ? 'restore' : 'backup'} needs this connection open{profile?.ssh?.enabled ? ' — its tool reaches the server through the SSH tunnel' : ''}.</span>
+              {#if openFailure.tips.length}
+                <ul class="bk-open-tips">{#each openFailure.tips as tip (tip)}<li>{tip}</li>{/each}</ul>
+              {/if}
+              <code class="bk-open-msg">{openFailure.message}</code>
+              <div class="bk-open-actions">
+                <button type="button" class="cfm-btn primary" onclick={() => void init()}><Icon name="refresh" size={12} /> Retry</button>
+                <button type="button" class="cfm-btn" onclick={editConnection}>Edit connection</button>
+              </div>
+            </div>
+          </div>
+        {:else if planLoading && !plan}
           <div class="bk-muted"><span class="um-spin bk-ico"><Icon name="refresh" size={13} /></span> Checking what this connection can do…</div>
         {:else if planError}
           <div class="um-err" role="alert"><Icon name="warning" size={14} /><span>{planError}</span></div>
@@ -639,6 +778,41 @@
                   {/each}
                 </div>
               {/if}
+              {#if system === 'postgres'}
+                <div class="bk-roles" data-backup-roles>
+                  <div class="bk-roles-title">Ownership &amp; roles</div>
+                  {#if rolesScanning}
+                    <div class="bk-muted"><span class="um-spin bk-ico"><Icon name="refresh" size={12} /></span> Reading the roles this backup names…</div>
+                  {:else if rolesScanError}
+                    <div class="bk-muted" title={rolesScanError}>Could not read the roles in this file — {rolesScanError.replace(/^driver error:\s*/i, '')}</div>
+                  {:else if rolesScan && missingRoles.length}
+                    <div class="um-callout warn bk-roles-note" style="margin:0" role="note" data-roles-missing>
+                      <Icon name="warning" size={15} />
+                      <span>
+                        This backup names {missingRoles.length === 1 ? 'a role' : `${missingRoles.length} roles`} this server does not have:
+                        {#each missingRoles as r, i (r)}{#if i > 0}, {/if}<b class="mono">{r}</b>{/each}.
+                        {#if rRoles === 'keep'}Restoring with ownership will fail at the first statement that names {missingRoles.length === 1 ? 'it' : 'one'}.{/if}
+                      </span>
+                    </div>
+                  {:else if rolesScan && rolesScan.missing && rolesScan.roles.length}
+                    <div class="bk-muted" data-roles-ok><Icon name="check" size={12} /> Every role this backup names exists on this server ({rolesScan.roles.length}).</div>
+                  {:else if rolesScan && !rolesScan.roles.length}
+                    <div class="bk-muted" data-roles-ok><Icon name="check" size={12} /> This backup sets no owners or grants.</div>
+                  {/if}
+                  <div class="bk-contents" role="radiogroup" aria-label="Ownership and roles">
+                    {#each ROLE_MODES as m (m.id)}
+                      <span class="bk-content" role="radio" tabindex="0" aria-checked={rRoles === m.id} data-roles-mode={m.id} onclick={() => pickRoles(m.id)} onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), pickRoles(m.id))}>
+                        <span class="bk-content-head">
+                          <span class="bk-content-ico" aria-hidden="true"><Icon name={m.icon} size={16} /></span>
+                          <span class="bk-radio" aria-hidden="true"></span>
+                        </span>
+                        <b>{m.title}</b>
+                        <span>{m.id === 'skip' && profile?.user ? m.desc.replace('the user you connect as', profile.user) : m.desc}</span>
+                      </span>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
               <div class="bk-danger">
                 <Icon name="warning" size={15} />
                 <div>
@@ -805,6 +979,35 @@
     flex: 1;
     min-width: 0;
   }
+  .bk-open-fail {
+    align-items: flex-start;
+  }
+  .bk-open-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--px-6);
+    min-width: 0;
+  }
+  .bk-open-tips {
+    margin: 0;
+    padding-left: var(--px-18);
+    color: var(--text2);
+  }
+  .bk-open-msg {
+    display: block;
+    padding: var(--px-6) var(--px-8);
+    border-radius: var(--px-6);
+    background: var(--panel);
+    color: var(--text2);
+    font-size: var(--px-11);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .bk-open-actions {
+    display: flex;
+    gap: var(--px-8);
+    margin-top: var(--px-2);
+  }
   .bk-muted {
     font-size: var(--px-11_5);
     color: var(--muted);
@@ -893,6 +1096,19 @@
     outline-offset: var(--px-1);
   }
   /* what a backup contains: three cards, named by the result */
+  .bk-roles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--px-8);
+    margin-top: var(--px-4);
+  }
+  .bk-roles-title {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .bk-roles-note b {
+    font-weight: 600;
+  }
   .bk-contents {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

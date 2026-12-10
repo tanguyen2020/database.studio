@@ -365,6 +365,48 @@ fn resolve(state: &AppState, conn_id: &str, database: Option<&str>) -> Result<Ta
     })
 }
 
+/// Does a backup/restore of this connection need it open? External tools need
+/// the SSH tunnel's local port (which only exists while the connection is
+/// open); the server-side and in-app methods run through the connection itself.
+/// Only a plain (no SSH) PostgreSQL / MySQL / MariaDB / MongoDB dump can go
+/// straight to the server with the connection closed.
+pub fn needs_live_connection(system: &str, ssh: bool) -> bool {
+    ssh || !matches!(system, "postgres" | "mysql" | "mariadb" | "mongodb")
+}
+
+/// `resolve`, then open the saved connection first when the job needs it open
+/// and it is closed — the same path as the Connect button (opens the SSH tunnel
+/// too), so Backup & Restore never stops at "open it first".
+async fn open_target(state: &AppState, conn_id: &str, database: Option<&str>, restore: bool) -> Result<Target, AppError> {
+    let t = resolve(state, conn_id, database)?;
+    // a PostgreSQL restore reads the server (version, roles) through the connection
+    let need = needs_live_connection(&t.system, t.profile.ssh.enabled) || (restore && t.system == "postgres");
+    if t.live_id.is_some() || !need {
+        return Ok(t);
+    }
+    let base = t.base_id.clone();
+    let opened = async {
+        let p = state.storage.get_connection(&base)?;
+        let password = crypto::decrypt(&p.password_enc)?;
+        let ssh_password = crypto::decrypt(&p.ssh.password_enc)?;
+        state.registry.connect(p, password, ssh_password).await
+    }
+    .await;
+    if let Err(e) = opened {
+        let via = if t.profile.ssh.enabled {
+            format!(" through the SSH tunnel ({}@{})", t.profile.ssh.user, t.profile.ssh.host)
+        } else {
+            String::new()
+        };
+        return Err(AppError::Other(format!(
+            "Could not open \"{}\"{via} — {}",
+            t.profile.name,
+            e.to_string().trim_start_matches("driver error: ")
+        )));
+    }
+    resolve(state, conn_id, database)
+}
+
 /// External tools need the tunnel's local port, which only exists while the
 /// connection is open.
 fn require_reachable(t: &Target) -> Result<(), AppError> {
@@ -917,7 +959,162 @@ fn pg_restorable_copy(src: &str, server_major: u64) -> Result<Option<TempFile>, 
     Ok(Some(tmp))
 }
 
-/// ClickHouse BACKUP / RESTORE: no progress to read while it runs, but Stop
+/// ---------------------------------------------------------------------------
+// PostgreSQL restore: roles the backup refers to
+// ---------------------------------------------------------------------------
+
+/// Each line of a file, with its line break, read as bytes (a dump can hold any
+/// encoding in its COPY data — only the SQL lines are interpreted).
+fn for_each_line(path: &str, mut f: impl FnMut(&[u8], &str) -> Result<(), AppError>) -> Result<(), AppError> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).map_err(|e| AppError::Driver(format!("Cannot read {path}: {e}")))?;
+    let mut r = std::io::BufReader::with_capacity(256 * 1024, file);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = r.read_until(b'\n', &mut buf).map_err(|e| AppError::Driver(format!("Cannot read {path}: {e}")))?;
+        if n == 0 {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let line = text.trim_end_matches(['\n', '\r']);
+        f(&buf, line)?;
+    }
+}
+
+/// Roles named by the ownership / privilege statements of a plain SQL dump.
+fn roles_in_script(path: &str) -> Result<Vec<String>, AppError> {
+    let mut st = PgScriptState::default();
+    let mut set = std::collections::BTreeSet::new();
+    for_each_line(path, |_, line| {
+        if st.sql_line(line) && pg_is_ownership_line(line) {
+            set.extend(pg_line_roles(line));
+        }
+        Ok(())
+    })?;
+    Ok(set.into_iter().collect())
+}
+
+/// Roles a PostgreSQL backup refers to — a plain script, or a custom archive
+/// (read through `pg_restore -s`, which needs no server).
+async fn pg_backup_roles(src: &str, tool_dir: Option<&str>) -> Result<Vec<String>, AppError> {
+    require_file(src)?;
+    if !is_pg_archive(&read_head(src, 5)) {
+        return roles_in_script(src);
+    }
+    let tool = locate(&["pg_restore"], tool_dir, true)
+        .await
+        .ok_or_else(|| AppError::Driver(install_hint("postgres").unwrap_or_default()))?;
+    let script = TempFile(std::env::temp_dir().join(format!("ds-roles-{}-{}.sql", std::process::id(), rand_suffix())));
+    let mut cmd = tokio::process::Command::new(&tool.path);
+    cmd.arg("-s").arg("-f").arg(&script.0).arg(src).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    bundled_lib_path(&mut cmd, &tool.path);
+    no_window(&mut cmd);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(300), cmd.output())
+        .await
+        .map_err(|_| AppError::Driver("Reading the archive took too long.".into()))?
+        .map_err(|e| AppError::Driver(format!("pg_restore: {e}")))?;
+    if !out.status.success() {
+        return Err(AppError::Driver(format!("pg_restore could not read the archive: {}", String::from_utf8_lossy(&out.stderr).trim())));
+    }
+    roles_in_script(&script.0.to_string_lossy())
+}
+
+/// Every role on the server (through the open connection).
+async fn pg_server_roles(state: &AppState, live: &str) -> Result<std::collections::HashSet<String>, AppError> {
+    let o = exec_on(state, live, "SELECT rolname FROM pg_roles".into()).await?;
+    Ok(rows_of(&o).iter().filter_map(|r| cell_str(r, "rolname")).collect())
+}
+
+/// What the Restore tab shows before a PostgreSQL restore: the roles the file
+/// refers to, and which of them this server lacks (None: could not check).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PgRolesScan {
+    pub roles: Vec<String>,
+    pub missing: Option<Vec<String>>,
+}
+
+#[tauri::command]
+pub async fn backup_pg_roles(
+    state: State<'_, AppState>,
+    conn_id: String,
+    src: String,
+    database: Option<String>,
+    tool_dir: Option<String>,
+) -> Result<PgRolesScan, AppError> {
+    Box::pin(pg_roles_scan(&state, conn_id, src, database, tool_dir)).await
+}
+
+pub async fn pg_roles_scan(
+    state: &AppState,
+    conn_id: String,
+    src: String,
+    database: Option<String>,
+    tool_dir: Option<String>,
+) -> Result<PgRolesScan, AppError> {
+    let t = resolve(state, &conn_id, database.as_deref())?;
+    let roles = pg_backup_roles(src.trim(), tool_dir.as_deref()).await?;
+    let missing = match &t.live_id {
+        Some(live) if !roles.is_empty() => match pg_server_roles(state, live).await {
+            Ok(have) => Some(roles.iter().filter(|r| !have.contains(*r)).cloned().collect()),
+            Err(_) => None,
+        },
+        Some(_) => Some(Vec::new()),
+        None => None,
+    };
+    Ok(PgRolesScan { roles, missing })
+}
+
+/// Create the roles a backup refers to that the server lacks, as roles that
+/// cannot log in (ownership and grants then restore as they were). Returns the
+/// names created.
+async fn pg_create_missing_roles(state: &AppState, live: &str, src: &str, tool_dir: Option<&str>) -> Result<Vec<String>, AppError> {
+    let roles = pg_backup_roles(src, tool_dir).await?;
+    if roles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let have = pg_server_roles(state, live).await?;
+    let mut created = Vec::new();
+    for r in roles.iter().filter(|r| !have.contains(*r)) {
+        let sql = format!("CREATE ROLE \"{}\" NOLOGIN", r.replace('"', "\"\""));
+        exec_on(state, live, sql).await.map_err(|e| {
+            AppError::Other(format!(
+                "Could not create the role \"{r}\" the backup refers to — {e}\n\nCreating roles needs the CREATEROLE privilege. Choose \"Skip ownership & privileges\" to restore without them."
+            ))
+        })?;
+        created.push(r.clone());
+    }
+    Ok(created)
+}
+
+/// A copy of a plain dump without its ownership / privilege statements (the
+/// user's file is never changed), its header fixed for an older server too.
+/// Returns the copy and how many statements were left out.
+fn pg_stripped_copy(src: &str, server_major: Option<u64>) -> Result<(TempFile, usize), AppError> {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!("ds-restore-{}-{}.sql", std::process::id(), rand_suffix()));
+    let tmp = TempFile(path);
+    let file = std::fs::File::create(&tmp.0).map_err(|e| AppError::Driver(format!("Cannot prepare {src} for restore: {e}")))?;
+    let mut w = std::io::BufWriter::with_capacity(256 * 1024, file);
+    let mut st = PgScriptState::default();
+    let mut skipped = 0usize;
+    for_each_line(src, |raw, line| {
+        if st.sql_line(line) && pg_is_ownership_line(line) {
+            skipped += 1;
+            return Ok(());
+        }
+        w.write_all(raw).map_err(|e| AppError::Driver(format!("Cannot prepare {src} for restore: {e}")))
+    })?;
+    w.flush().map_err(|e| AppError::Driver(format!("Cannot prepare {src} for restore: {e}")))?;
+    drop(w);
+    if let Some(major) = server_major {
+        patch_pg_dump_header(&tmp.0.to_string_lossy(), major)?;
+    }
+    Ok((tmp, skipped))
+}
+
+// ClickHouse BACKUP / RESTORE: no progress to read while it runs, but Stop
 /// KILLs the query (through a second HTTP session — the first one is busy).
 async fn clickhouse_cancellable(
     state: &AppState,
@@ -1366,7 +1563,7 @@ pub async fn run_backup(
 ) -> Result<BackupOutcome, AppError> {
     let o = options.unwrap_or_default();
     let job = Job::start(o.job_id.clone());
-    let t = resolve(&state, &conn_id, o.database.as_deref())?;
+    let t = open_target(state, &conn_id, o.database.as_deref(), false).await?;
     let started = Instant::now();
     let dest = dest.trim().to_string();
     if dest.is_empty() {
@@ -1628,7 +1825,7 @@ pub async fn run_restore(
 ) -> Result<BackupOutcome, AppError> {
     let o = options.unwrap_or_default();
     let job = Job::start(o.job_id.clone());
-    let t = resolve(&state, &conn_id, o.database.as_deref())?;
+    let t = open_target(state, &conn_id, o.database.as_deref(), true).await?;
     let started = Instant::now();
     let src = src.trim().to_string();
     if src.is_empty() {
@@ -1667,6 +1864,20 @@ pub async fn run_restore(
             let tool_major = tool.version.as_deref().and_then(parse_version).map(|v| v.0).unwrap_or(0);
             let newer_tool = tool_major >= 17 && server.is_some_and(|s| s < 17);
             let single = o.single_transaction.unwrap_or(false);
+            // Roles are server-wide: a dump never carries them. Create the ones
+            // its OWNER TO / GRANT lines name that this server lacks…
+            if o.create_roles == Some(true) {
+                job.stage("Creating missing roles", None, "");
+                let created = pg_create_missing_roles(state, t.live()?, &src, o.tool_dir.as_deref()).await?;
+                if !created.is_empty() {
+                    out.notes.push(format!(
+                        "Created {} missing role{} without login: {}. Give a role a password (and LOGIN) if an application signs in with it.",
+                        created.len(),
+                        if created.len() == 1 { "" } else { "s" },
+                        created.join(", ")
+                    ));
+                }
+            }
             if archive && newer_tool && single {
                 // pg_restore 17+ sends `SET transaction_timeout` even to an older
                 // server, which rejects it — harmless on its own, but inside
@@ -1691,12 +1902,31 @@ pub async fn run_restore(
                 ));
                 out.message = format!("Restored {} with pg_restore + psql", t.database);
             } else {
+                // …or leave out the ownership / privilege lines of an SQL dump
+                // (a custom archive gets pg_restore -O -x from the same option)
+                let stripped = if !archive && o.owner == Some(false) {
+                    job.stage("Preparing", None, "");
+                    Some(pg_stripped_copy(&src, server)?)
+                } else {
+                    None
+                };
                 // an SQL dump from a newer pg_dump: restore a header-fixed copy
-                let fixed = match (archive, server) {
-                    (false, Some(major)) => pg_restorable_copy(&src, major)?,
+                let fixed = match (archive, server, &stripped) {
+                    (false, Some(major), None) => pg_restorable_copy(&src, major)?,
                     _ => None,
                 };
-                let script = fixed.as_ref().map(|f| f.0.to_string_lossy().to_string()).unwrap_or_else(|| src.clone());
+                let script = stripped
+                    .as_ref()
+                    .map(|(f, _)| f.0.to_string_lossy().to_string())
+                    .or_else(|| fixed.as_ref().map(|f| f.0.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| src.clone());
+                if let Some((_, n)) = &stripped {
+                    out.notes.push(format!(
+                        "Left out {n} ownership / privilege statement{} — the restored objects belong to {}.",
+                        if *n == 1 { "" } else { "s" },
+                        t.profile.user
+                    ));
+                }
                 out.log = if archive {
                     // straight into the database, several tables at once
                     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
@@ -2357,7 +2587,18 @@ fn with_plugin_dir(args: &mut Vec<String>, tool: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::tool_messages;
+    use super::{needs_live_connection, tool_messages};
+
+    #[test]
+    fn only_plain_client_dumps_run_with_the_connection_closed() {
+        for s in ["postgres", "mysql", "mariadb", "mongodb"] {
+            assert!(!needs_live_connection(s, false), "{s} without SSH dumps straight to the server");
+            assert!(needs_live_connection(s, true), "{s} over SSH needs the tunnel");
+        }
+        for s in ["mssql", "clickhouse", "oracle", "cassandra", "redis", "sqlite", "duckdb"] {
+            assert!(needs_live_connection(s, false), "{s} runs through the connection");
+        }
+    }
 
     #[test]
     fn glued_parallel_messages_are_read_one_by_one() {

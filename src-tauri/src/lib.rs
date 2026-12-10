@@ -312,6 +312,7 @@ pub fn run() {
             commands::backup::restore_database,
             commands::backup::backup_plan,
             commands::backup::cancel_backup,
+            commands::backup::backup_pg_roles,
             commands::files::reveal_path,
             commands::admin::admin_view,
             commands::admin::kill_session,
