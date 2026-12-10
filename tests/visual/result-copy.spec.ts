@@ -88,7 +88,7 @@ test('result grid copy menu: stays fully inside the viewport', async ({ page }) 
   await page.getByRole('button', { name: 'Run' }).first().click()
   await page.waitForTimeout(500)
 
-  await page.locator('.grid-row td:not(:first-child)').last().click({ button: 'right' })
+  await page.locator('.grid-row td:not(:first-child):not([data-filler])').last().click({ button: 'right' })
   await page.waitForTimeout(150)
 
   // the menu container (parent of the "Copy cell" item) fits entirely on screen

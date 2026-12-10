@@ -539,6 +539,13 @@ Original: ${was.isNull ? nullLabel : was.text}`
 
   function freezeWidths(): boolean {
     if (colW) return true
+    // Start from the content-sized widths, NOT from the rendered headers: the
+    // rendered widths include whatever share of spare room the table handed out,
+    // and freezing those would keep e.g. a hugely wide # column.
+    if (autoW) {
+      colW = [...autoW]
+      return true
+    }
     const ths = headRow ? Array.from(headRow.querySelectorAll('th')) : []
     if (ths.length !== columns.length + 1) return false
     colW = ths.map((th, i) =>
@@ -553,14 +560,15 @@ Original: ${was.isNull ? nullLabel : was.text}`
     resizingCol = null
   }
 
-  /** ci = column index (0-based); its colW slot is ci + 1 (0 is the No. gutter). */
-  function startResize(ev: PointerEvent, ci: number) {
+  /** idx = colW slot: 0 is the # gutter, column ci is ci + 1. */
+  function startResize(ev: PointerEvent, idx: number) {
     if (ev.button !== 0) return
     ev.preventDefault()
     ev.stopPropagation()
     if (!freezeWidths()) return
     endResize()
-    const idx = ci + 1
+    // the # gutter never gets narrower than its row numbers need
+    const min = idx === 0 ? (autoW?.[0] ?? MIN_GUTTER_W) : MIN_COL_W
     const startX = ev.clientX
     const startW = colW![idx]
     resizingCol = idx
@@ -569,7 +577,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
     // that unmounts drops the drag silently (same trap as the TableDesigner row
     // reorder, which is why this is pointer events and not HTML5 drag).
     const move = (e: PointerEvent) => {
-      const w = Math.max(MIN_COL_W, Math.round(startW + (e.clientX - startX)))
+      const w = Math.max(min, Math.round(startW + (e.clientX - startX)))
       const next = [...colW!]
       next[idx] = w
       colW = next
@@ -595,6 +603,8 @@ Original: ${was.isNull ? nullLabel : was.text}`
   let autoW = $state<number[] | null>(null)
   let fontsTick = $state(0)
   const autoWidth = $derived(autoW ? autoW.reduce((a, b) => a + b, 0) : 0)
+  /** Fixed layout adds a trailing width-less column that takes the spare room. */
+  const filler = $derived(!!(colW ?? autoW))
   let measureCtx: CanvasRenderingContext2D | null = null
 
   function textWidth(text: string, font: string): number {
@@ -1223,19 +1233,32 @@ Original: ${was.isNull ? nullLabel : was.text}`
   <!-- table — port dòng 421-452: mono 12px, th sticky header 6px 12px/600/text2 -->
   <!-- DataGrip-style data grid: JetBrains Mono (via .mono) + tabular figures so
        columns of ids/timestamps line up crisply. -->
-  <table class="mono" style="border-collapse:separate;border-spacing:0;font-size:var(--px-12);font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1,'zero' 1;{colW ? `table-layout:fixed;width:${frozenWidth}px;` : autoW ? `table-layout:fixed;width:max(100%, ${autoWidth}px);` : 'width:100%;'}" bind:this={tableEl}>
+  <table class="mono" style="border-collapse:separate;border-spacing:0;font-size:var(--px-12);font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1,'zero' 1;{colW ? `table-layout:fixed;width:max(100%, ${frozenWidth}px);` : autoW ? `table-layout:fixed;width:max(100%, ${autoWidth}px);` : 'width:100%;'}" bind:this={tableEl}>
     {#if colW ?? autoW}
       <!-- Fixed layout reads the widths from here: content-sized for the whole
            result (autoW) or set by dragging (colW) — never from the rows that
            happen to be on screen, so scrolling does not resize columns. -->
       <colgroup>
         {#each (colW ?? autoW)! as w, i (i)}<col style="width:{w}px" />{/each}
+        <!-- filler: the only column without a width, so when the result is
+             narrower than the panel the spare room lands here — not spread over
+             every column (which blew the # gutter up to hundreds of px). -->
+        <col />
       </colgroup>
     {/if}
     <thead style="position:sticky;top:0;z-index:10">
       <tr bind:this={headRow}>
         <!-- No. gutter (AUDIT-5 item 2): row number + click to select (shift/ctrl multi) -->
-        <th style="width:1%;background:var(--header);border-bottom:var(--px-1) solid var(--border2);border-right:var(--px-1) solid var(--border);padding:var(--px-6) var(--px-8);text-align:right;font-weight:600;color:var(--muted);white-space:nowrap;position:sticky;left:0;z-index:11">#</th>
+        <th style="width:1%;background:var(--header);border-bottom:var(--px-1) solid var(--border2);border-right:var(--px-1) solid var(--border);padding:var(--px-6) var(--px-8);text-align:right;font-weight:600;color:var(--muted);white-space:nowrap;position:sticky;left:0;z-index:11">#<span
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize column #"
+            title="Drag to resize the row-number column · double-click to reset all widths"
+            class="col-grip"
+            class:dragging={resizingCol === 0}
+            onpointerdown={(e) => startResize(e, 0)}
+            ondblclick={(e) => { e.stopPropagation(); resetWidths() }}
+          ></span></th>
         {#each data.cols as [name, type], ci (ci)}
           <th style="position:relative;background:var(--header);border-bottom:var(--px-1) solid var(--border2);border-right:var(--px-1) solid var(--border);padding:var(--px-6) var(--px-12);text-align:{numericCols.has(name) ? 'right' : 'left'};font-weight:600;color:var(--text2);white-space:nowrap">
             <!-- clip the label so a narrowed column cannot spill over its neighbour
@@ -1253,16 +1276,17 @@ Original: ${was.isNull ? nullLabel : was.text}`
               title="Drag to resize this column · double-click to reset all widths"
               class="col-grip"
               class:dragging={resizingCol === ci + 1}
-              onpointerdown={(e) => startResize(e, ci)}
+              onpointerdown={(e) => startResize(e, ci + 1)}
               ondblclick={(e) => { e.stopPropagation(); resetWidths() }}
             ></span>
           </th>
         {/each}
+        {#if filler}<td data-filler aria-hidden="true" style="background:var(--header);border-bottom:var(--px-1) solid var(--border2);padding:0"></td>{/if}
       </tr>
     </thead>
     <tbody>
       {#if virtualItems.length > 0}
-        <tr style="height: {virtualItems[0].start}px;"><td colspan={columns.length + 1}></td></tr>
+        <tr style="height: {virtualItems[0].start}px;"><td colspan={columns.length + 1 + (filler ? 1 : 0)}></td></tr>
       {/if}
       {#each virtualItems as vi (vi.key)}
         {@const ri = pageOffset + vi.index}
@@ -1351,12 +1375,13 @@ Original: ${was.isNull ? nullLabel : was.text}`
               {/if}
             </td>
           {/each}
+          {#if filler}<td data-filler aria-hidden="true" style="padding:0;border-bottom:var(--px-1) solid var(--border)"></td>{/if}
         </tr>
       {/each}
       {#if virtualItems.length > 0}
         {@const last = virtualItems[virtualItems.length - 1]}
         <tr style="height: {Math.max(0, totalSize - last.end)}px;">
-          <td colspan={columns.length + 1}></td>
+          <td colspan={columns.length + 1 + (filler ? 1 : 0)}></td>
         </tr>
       {/if}
       {#if editable && onLastPage}
@@ -1405,6 +1430,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
                 {/if}
               </td>
             {/each}
+            {#if filler}<td data-filler aria-hidden="true" style="padding:0;border-bottom:var(--px-1) solid var(--border)"></td>{/if}
           </tr>
         {/each}
       {/if}

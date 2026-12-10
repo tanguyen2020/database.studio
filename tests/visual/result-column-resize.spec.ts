@@ -110,3 +110,90 @@ test('result grid: resized columns keep working and reset on a new result', asyn
 
   expect(errors, `page errors: ${errors.join('\n')}`).toEqual([])
 })
+
+// A result narrower than the panel: the spare room used to be spread over EVERY
+// column in fixed layout — the # gutter (not resizable) grew to hundreds of px.
+// Now a trailing filler column takes it, and dragging keeps the gutter small.
+test('result grid: a narrow result does not blow up the # column', async ({ page }) => {
+  await blockRemoteFonts(page)
+  await page.goto(APP_URL)
+  await page.waitForSelector('#app > *', { timeout: 15_000 })
+  await page.getByRole('button', { name: /Postgres/ }).first().click()
+  await openDatabaseNode(page)
+  await page.getByTitle('New SQL tab (Ctrl+T)').first().click()
+  await page.locator('.view-lines').first().click()
+  await page.keyboard.type('SELECT id FROM profiles')
+  await page.getByRole('button', { name: 'Run' }).first().click()
+  const grid = page.locator('table.mono').first()
+  await expect(grid.locator('td[data-cell]').first()).toBeVisible()
+
+  const head = grid.locator('thead th')
+  const gutterW = async () => (await head.nth(0).boundingBox())!.width
+  const idW = async () => (await head.nth(1).boundingBox())!.width
+  expect(await gutterW(), '# gutter stays sized to its digits').toBeLessThan(60)
+  expect(await idW(), 'data column stays content-sized').toBeLessThan(200)
+  // the table still spans the panel — the filler holds the rest
+  const tableW = (await grid.boundingBox())!.width
+  const panelW = (await page.locator('[role=grid]').first().boundingBox())!.width
+  expect(tableW).toBeGreaterThan(panelW - 30)
+
+  // drag the id column wider: only it grows, the gutter keeps its width
+  const g0 = await gutterW()
+  const w0 = await idW()
+  const box = (await head.nth(1).locator('.col-grip').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2, { steps: 8 })
+  await page.mouse.up()
+  expect(await idW()).toBeGreaterThan(w0 + 80)
+  expect(Math.abs((await gutterW()) - g0)).toBeLessThan(2)
+})
+
+test('result grid: the # column has its own grip', async ({ page }) => {
+  await blockRemoteFonts(page)
+  await page.goto(APP_URL)
+  await page.waitForSelector('#app > *', { timeout: 15_000 })
+  await page.getByRole('button', { name: /Postgres/ }).first().click()
+  await openDatabaseNode(page)
+  await page.getByTitle('New SQL tab (Ctrl+T)').first().click()
+  await page.locator('.view-lines').first().click()
+  await page.keyboard.type('SELECT id FROM profiles')
+  await page.getByRole('button', { name: 'Run' }).first().click()
+  const grid = page.locator('table.mono').first()
+  await expect(grid.locator('td[data-cell]').first()).toBeVisible()
+
+  const gutter = grid.locator('thead th').nth(0)
+  const idTh = grid.locator('thead th').nth(1)
+  const gw = async () => (await gutter.boundingBox())!.width
+  const idw = async () => (await idTh.boundingBox())!.width
+  const grip = gutter.getByRole('separator', { name: 'Resize column #' })
+  await expect(grip).toHaveCount(1)
+  const drag = async (dx: number) => {
+    const b = (await grip.boundingBox())!
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 8 })
+    await page.mouse.up()
+  }
+
+  const g0 = await gw()
+  const id0 = await idw()
+  // wider: only # grows, the data column keeps its width
+  await drag(80)
+  expect(await gw()).toBeGreaterThan(g0 + 60)
+  expect(Math.abs((await idw()) - id0)).toBeLessThan(2)
+  // the row numbers move with it (the body gutter follows the header)
+  const firstNum = grid.locator('tbody tr.grid-row').first().locator('td').first()
+  expect(Math.abs((await firstNum.boundingBox())!.width - (await gw()))).toBeLessThan(2)
+
+  // narrower than the numbers need: stops at the content width, never cuts them
+  await drag(-400)
+  expect(Math.abs((await gw()) - g0)).toBeLessThan(2)
+  const cut = await firstNum.evaluate((td) => td.scrollWidth > td.clientWidth + 1)
+  expect(cut, 'row number is not cut off').toBe(false)
+
+  // double-click the grip: back to content-sized columns
+  await drag(80)
+  await grip.dblclick()
+  expect(Math.abs((await gw()) - g0)).toBeLessThan(2)
+})

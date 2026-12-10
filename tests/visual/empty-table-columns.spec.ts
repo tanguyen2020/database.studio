@@ -47,7 +47,7 @@ test('table viewer: an empty table still shows its columns', async ({ page }) =>
   // and a row can be added to the empty table — the insert row has real columns
   await page.getByRole('button', { name: /Insert row/ }).first().click()
   await page.waitForTimeout(200)
-  const insertCells = await page.locator('tbody tr').last().locator('td').count()
+  const insertCells = await page.locator('tbody tr').last().locator('td:not([data-filler])').count()
   expect(insertCells, 'gutter + one cell per column on the pending insert row').toBe(6)
 
   expect(errors, `page errors: ${errors.join('\n')}`).toEqual([])
