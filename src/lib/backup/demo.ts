@@ -240,7 +240,7 @@ async function run(kind: 'backup' | 'restore', connId: string, path: string, o: 
   if (kind === 'restore' && system === 'postgres' && missingRoles.length) {
     if (o.createRoles) notes.push(`Created ${missingRoles.length} missing role${missingRoles.length === 1 ? '' : 's'} without login: ${missingRoles.join(', ')}. Give a role a password (and LOGIN) if an application signs in with it.`)
     else if (o.owner === false) notes.push('Left out 42 ownership / privilege statements — the restored objects belong to app_ro.')
-    else throw `psql failed (exit code 3).\n\nThe database or a role referenced by the backup does not exist on this server. Create it first, or back up with "Include ownership & privileges" turned off.\n\nERROR:  role "${missingRoles[0]}" does not exist`
+    else throw `This backup gives objects to role${missingRoles.length === 1 ? '' : 's'} this server does not have: ${missingRoles.join(', ')}. Nothing was restored.\n\nChoose "Create missing roles" to add ${missingRoles.length === 1 ? 'it' : 'them'}, or "Skip ownership & privileges" to restore without owners and grants.`
   }
   const db = p.database || 'database'
   const verb = kind === 'backup' ? 'Backed up' : 'Restored'

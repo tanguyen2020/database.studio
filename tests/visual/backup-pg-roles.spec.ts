@@ -63,7 +63,8 @@ test('Keep ownership fails on a missing role; Create missing roles restores it',
   await expect(roles.locator('[data-roles-missing]')).toContainText('will fail')
   const failed = await restoreAndRead(page, dialog)
   expect(failed).toContain('Restore failed')
-  expect(failed).toContain('role "odoo15" does not exist')
+  expect(failed).toContain('this server does not have: odoo15')
+  expect(failed).toContain('Nothing was restored')
 
   // again, creating the missing role
   await page.getByRole('treeitem', { name: /\bcurrent$/ }).first().click({ button: 'right' })

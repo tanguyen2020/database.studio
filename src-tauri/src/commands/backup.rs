@@ -910,9 +910,14 @@ async fn pg_archive_tables(pg_restore: &Path, src: &str) -> Option<u64> {
 /// psql reading the script from stdin (so the bytes fed give the progress).
 fn psql_stdin_args(t: &BackupTarget, o: &BackupOptions) -> Vec<String> {
     let mut a = psql_restore_args(t, "-", o);
-    // drop the trailing `-f <file>`
+    // `-f -` (stdin) after a `-c`: psql runs them in order, in one session.
+    // Every statement of a script commits on its own; not waiting for each commit
+    // to reach disk saves the time of a WAL flush per statement (a crash mid-way
+    // can lose the last few statements — the restore is re-run anyway).
     if a.len() >= 2 && a[a.len() - 2] == "-f" {
-        a.truncate(a.len() - 2);
+        let at = a.len() - 2;
+        a.insert(at, "SET synchronous_commit = off".into());
+        a.insert(at, "-c".into());
     }
     a
 }
@@ -982,25 +987,43 @@ fn for_each_line(path: &str, mut f: impl FnMut(&[u8], &str) -> Result<(), AppErr
     }
 }
 
-/// Roles named by the ownership / privilege statements of a plain SQL dump.
-fn roles_in_script(path: &str) -> Result<Vec<String>, AppError> {
+/// What a dump needs from the server's roles: every role it names, and for each
+/// role it hands objects to, the schemas those objects live in.
+#[derive(Default)]
+struct PgRolesInfo {
+    roles: Vec<String>,
+    owners: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
+fn script_roles_info(path: &str) -> Result<PgRolesInfo, AppError> {
     let mut st = PgScriptState::default();
     let mut set = std::collections::BTreeSet::new();
+    let mut owners: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
     for_each_line(path, |_, line| {
         if st.sql_line(line) && pg_is_ownership_line(line) {
             set.extend(pg_line_roles(line));
+            for (role, schema) in pg_owner_targets(line) {
+                let e = owners.entry(role).or_default();
+                if let Some(s) = schema {
+                    e.insert(s);
+                }
+            }
         }
         Ok(())
     })?;
-    Ok(set.into_iter().collect())
+    Ok(PgRolesInfo { roles: set.into_iter().collect(), owners })
 }
 
 /// Roles a PostgreSQL backup refers to — a plain script, or a custom archive
 /// (read through `pg_restore -s`, which needs no server).
 async fn pg_backup_roles(src: &str, tool_dir: Option<&str>) -> Result<Vec<String>, AppError> {
+    Ok(pg_backup_roles_info(src, tool_dir).await?.roles)
+}
+
+async fn pg_backup_roles_info(src: &str, tool_dir: Option<&str>) -> Result<PgRolesInfo, AppError> {
     require_file(src)?;
     if !is_pg_archive(&read_head(src, 5)) {
-        return roles_in_script(src);
+        return script_roles_info(src);
     }
     let tool = locate(&["pg_restore"], tool_dir, true)
         .await
@@ -1017,7 +1040,7 @@ async fn pg_backup_roles(src: &str, tool_dir: Option<&str>) -> Result<Vec<String
     if !out.status.success() {
         return Err(AppError::Driver(format!("pg_restore could not read the archive: {}", String::from_utf8_lossy(&out.stderr).trim())));
     }
-    roles_in_script(&script.0.to_string_lossy())
+    script_roles_info(&script.0.to_string_lossy())
 }
 
 /// Every role on the server (through the open connection).
@@ -1066,26 +1089,119 @@ pub async fn pg_roles_scan(
     Ok(PgRolesScan { roles, missing })
 }
 
-/// Create the roles a backup refers to that the server lacks, as roles that
-/// cannot log in (ownership and grants then restore as they were). Returns the
-/// names created.
-async fn pg_create_missing_roles(state: &AppState, live: &str, src: &str, tool_dir: Option<&str>) -> Result<Vec<String>, AppError> {
-    let roles = pg_backup_roles(src, tool_dir).await?;
-    if roles.is_empty() {
+fn sql_lit(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+fn sql_ident(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// Get the server ready to keep a dump's ownership (Keep ownership / Create
+/// missing roles). Returns notes on what was changed.
+///
+/// - roles the dump names that the server lacks: created without login when
+///   `create`, otherwise the restore stops HERE with a clear message (instead
+///   of failing half-way through the script);
+/// - a restoring user who is not a superuser may only hand an object to a role
+///   it is a member of (PostgreSQL 16: "must be able to SET ROLE"), and the new
+///   owner must be allowed to create in the object's schema ("permission denied
+///   for schema public"). Both are granted, and said so in the notes.
+async fn pg_prepare_owners(
+    state: &AppState,
+    live: &str,
+    src: &str,
+    tool_dir: Option<&str>,
+    create: bool,
+    server_major: Option<u64>,
+) -> Result<Vec<String>, AppError> {
+    let info = match pg_backup_roles_info(src, tool_dir).await {
+        Ok(i) => i,
+        // reading the file failed: Create needs it, Keep just restores as before
+        Err(e) if create => return Err(e),
+        Err(_) => return Ok(Vec::new()),
+    };
+    if info.roles.is_empty() {
         return Ok(Vec::new());
     }
+    let mut notes = Vec::new();
     let have = pg_server_roles(state, live).await?;
-    let mut created = Vec::new();
-    for r in roles.iter().filter(|r| !have.contains(*r)) {
-        let sql = format!("CREATE ROLE \"{}\" NOLOGIN", r.replace('"', "\"\""));
-        exec_on(state, live, sql).await.map_err(|e| {
-            AppError::Other(format!(
-                "Could not create the role \"{r}\" the backup refers to — {e}\n\nCreating roles needs the CREATEROLE privilege. Choose \"Skip ownership & privileges\" to restore without them."
-            ))
-        })?;
-        created.push(r.clone());
+    let missing: Vec<&String> = info.roles.iter().filter(|r| !have.contains(*r)).collect();
+    if !missing.is_empty() {
+        if !create {
+            let names = missing.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(AppError::Driver(format!(
+                "This backup gives objects to role{} this server does not have: {names}. Nothing was restored.\n\nChoose \"Create missing roles\" to add {}, or \"Skip ownership & privileges\" to restore without owners and grants.",
+                if missing.len() == 1 { "" } else { "s" },
+                if missing.len() == 1 { "it" } else { "them" }
+            )));
+        }
+        for r in &missing {
+            exec_on(state, live, format!("CREATE ROLE {} NOLOGIN", sql_ident(r))).await.map_err(|e| {
+                AppError::Other(format!(
+                    "Could not create the role \"{r}\" the backup refers to — {e}\n\nCreating roles needs the CREATEROLE privilege. Choose \"Skip ownership & privileges\" to restore without them."
+                ))
+            })?;
+        }
+        notes.push(format!(
+            "Created {} missing role{} without login: {}. Give a role a password (and LOGIN) if an application signs in with it.",
+            missing.len(),
+            if missing.len() == 1 { "" } else { "s" },
+            missing.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(", ")
+        ));
     }
-    Ok(created)
+    // a superuser may hand objects to anyone
+    let me = exec_on(state, live, "SELECT current_user::text AS u, rolsuper::text AS s FROM pg_roles WHERE rolname = current_user".into()).await?;
+    let me_row = rows_of(&me).into_iter().next().unwrap_or_default();
+    if cell_str(&me_row, "s").as_deref() == Some("true") {
+        return Ok(notes);
+    }
+    let user = cell_str(&me_row, "u").unwrap_or_default();
+    let set_priv = if server_major.unwrap_or(16) >= 16 { "SET" } else { "MEMBER" };
+    let mut joined = Vec::new();
+    let mut allowed = Vec::new();
+    for (role, schemas) in &info.owners {
+        if role == &user {
+            continue;
+        }
+        let q = format!("SELECT pg_has_role(current_user, {}, '{set_priv}')::text AS m", sql_lit(role));
+        let is_member = rows_of(&exec_on(state, live, q).await?).first().and_then(|r| cell_str(r, "m")).as_deref() == Some("true");
+        if !is_member {
+            exec_on(state, live, format!("GRANT {} TO CURRENT_USER", sql_ident(role))).await.map_err(|e| {
+                AppError::Other(format!(
+                    "The backup gives objects to the role \"{role}\". As {user} (not a superuser) you may only do that as a member of \"{role}\", and granting yourself that membership failed — {e}\n\nRestore as a superuser, ask an administrator to run GRANT \"{role}\" TO {user}, or choose \"Skip ownership & privileges\"."
+                ))
+            })?;
+            joined.push(role.clone());
+        }
+        for schema in schemas {
+            let q = format!(
+                "SELECT (SELECT has_schema_privilege({r}, n.oid, 'CREATE')) ::text AS c FROM pg_namespace n WHERE n.nspname = {s}",
+                r = sql_lit(role),
+                s = sql_lit(schema)
+            );
+            // a schema the dump creates itself does not exist yet: nothing to grant
+            let Some(can) = rows_of(&exec_on(state, live, q).await?).first().and_then(|r| cell_str(r, "c")) else { continue };
+            if can != "true" {
+                exec_on(state, live, format!("GRANT CREATE ON SCHEMA {} TO {}", sql_ident(schema), sql_ident(role))).await.map_err(|e| {
+                    AppError::Other(format!(
+                        "The backup puts objects owned by \"{role}\" in the schema \"{schema}\", and \"{role}\" may not create there. Granting it CREATE on \"{schema}\" failed — {e}\n\nRestore as a superuser or as the owner of \"{schema}\", or choose \"Skip ownership & privileges\"."
+                    ))
+                })?;
+                allowed.push(format!("{role} on {schema}"));
+            }
+        }
+    }
+    if !joined.is_empty() {
+        notes.push(format!(
+            "To keep ownership, {user} (not a superuser) was made a member of {}.",
+            joined.join(", ")
+        ));
+    }
+    if !allowed.is_empty() {
+        notes.push(format!("Granted CREATE so the owners could own their objects: {}.", allowed.join(", ")));
+    }
+    Ok(notes)
 }
 
 /// A copy of a plain dump without its ownership / privilege statements (the
@@ -1866,17 +1982,12 @@ pub async fn run_restore(
             let single = o.single_transaction.unwrap_or(false);
             // Roles are server-wide: a dump never carries them. Create the ones
             // its OWNER TO / GRANT lines name that this server lacks…
-            if o.create_roles == Some(true) {
-                job.stage("Creating missing roles", None, "");
-                let created = pg_create_missing_roles(state, t.live()?, &src, o.tool_dir.as_deref()).await?;
-                if !created.is_empty() {
-                    out.notes.push(format!(
-                        "Created {} missing role{} without login: {}. Give a role a password (and LOGIN) if an application signs in with it.",
-                        created.len(),
-                        if created.len() == 1 { "" } else { "s" },
-                        created.join(", ")
-                    ));
-                }
+            // …and, keeping ownership as a user who is not a superuser, make sure
+            // the objects can be handed to their owners at all.
+            if o.owner != Some(false) {
+                let create = o.create_roles == Some(true);
+                job.stage(if create { "Creating missing roles" } else { "Checking roles" }, None, "");
+                out.notes.extend(pg_prepare_owners(state, t.live()?, &src, o.tool_dir.as_deref(), create, server).await?);
             }
             if archive && newer_tool && single {
                 // pg_restore 17+ sends `SET transaction_timeout` even to an older

@@ -130,9 +130,9 @@
   // OWNER TO / GRANT lines fail on a server that lacks a role they name.
   type RolesMode = 'keep' | 'skip' | 'create'
   const ROLE_MODES: { id: RolesMode; title: string; desc: string; icon: 'users' | 'shield' | 'user' }[] = [
-    { id: 'keep', title: 'Keep ownership', desc: 'Owners and grants stay as in the backup. Every role it names must exist on this server.', icon: 'users' },
+    { id: 'keep', title: 'Keep ownership', desc: 'Owners and grants stay as in the backup. Every role it names must exist on this server. If you are not a superuser, you are first made a member of the owner roles — that needs the right to grant them.', icon: 'users' },
     { id: 'skip', title: 'Skip ownership & privileges', desc: 'Leave out OWNER TO, GRANT and REVOKE — the restored objects belong to the user you connect as.', icon: 'shield' },
-    { id: 'create', title: 'Create missing roles', desc: 'Create the roles this server lacks (without login), then restore owners and grants as they were. Needs CREATEROLE.', icon: 'user' },
+    { id: 'create', title: 'Create missing roles', desc: 'Create the roles this server lacks (without login), then restore owners and grants as they were. Needs CREATEROLE; if you are not a superuser you are also made a member of the owners.', icon: 'user' },
   ]
   let rRoles = $state<RolesMode>('keep')
   let rolesTouched = false
@@ -1088,7 +1088,7 @@
   .bk-format[aria-checked='true'] .bk-format-ico,
   .bk-content[aria-checked='true'] .bk-content-ico {
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
   }
   .bk-format:focus-visible,
   .bk-content:focus-visible {
@@ -1167,7 +1167,7 @@
     font-size: var(--px-10);
     letter-spacing: 0;
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
   }
   .bk-summary {
     display: flex;

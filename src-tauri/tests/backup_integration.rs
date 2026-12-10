@@ -1019,12 +1019,14 @@ fn pg_restore_handles_roles_the_server_lacks() {
             assert!(!scan.roles.iter().any(|x| x == "not_a_role"), "{kind}: a function body is not read: {:?}", scan.roles);
             assert_eq!(scan.missing.as_deref(), Some(&["Report Team".to_string(), "odoo15".into()][..]), "{kind}: missing");
 
-            // Keep ownership: fails on the missing role, like the user saw
+            // Keep ownership: stops before touching the database, naming the roles
             let err = match run_restore(&state, "pg".into(), file.clone(), None).await {
                 Err(e) => e.to_string(),
                 Ok(o) => panic!("{kind}: keep ownership must fail on a missing role, got {}", o.message),
             };
-            assert!(err.contains("does not exist") && (err.contains("odoo15") || err.contains("Report Team")), "{kind}: {err}");
+            assert!(err.contains("does not have: Report Team, odoo15") && err.contains("Nothing was restored"), "{kind}: {err}");
+            let left = exec(&state, "pg", "SELECT count(*) AS n FROM pg_tables WHERE tablename = 'hr_employee'").await;
+            assert_eq!(n(&left[0], "n"), 0, "{kind}: keep stopped before restoring anything");
             reset(&state).await;
 
             // Skip ownership & privileges: restores, owned by the restoring user
@@ -1051,5 +1053,118 @@ fn pg_restore_handles_roles_the_server_lacks() {
             eprintln!("CHK {kind} create: {:?}", out.notes);
             reset(&state).await;
         }
+
+        // The restoring user is NOT a superuser (a database owner with CREATEROLE —
+        // the usual application/admin account). PostgreSQL then only lets it hand
+        // objects to a role it is a member of, and the owner must be allowed to
+        // create in the schema: both Keep and Create failed with "must be able to
+        // SET ROLE odoo15" / "permission denied for schema public" before.
+        exec(&state, "pg", "CREATE ROLE hrm LOGIN PASSWORD 'hrm' CREATEDB CREATEROLE").await;
+        for (file, kind) in [(&plain, "sql"), (&custom, "custom")] {
+            for mode in ["create", "keep-foreign", "keep-granted"] {
+                exec(&state, "pg", "DROP DATABASE IF EXISTS hrmdb WITH (FORCE)").await;
+                exec(&state, "pg", "CREATE DATABASE hrmdb OWNER hrm").await;
+                if mode != "create" {
+                    // the roles exist, made by someone else
+                    exec(&state, "pg", "CREATE ROLE odoo15 NOLOGIN").await;
+                    exec(&state, "pg", "CREATE ROLE \"Report Team\" NOLOGIN").await;
+                }
+                if mode == "keep-granted" {
+                    // …and an administrator made hrm a member of the owner
+                    exec(&state, "pg", "GRANT odoo15 TO hrm").await;
+                }
+                connect(&state, profile("hrm", SystemType::Postgres, port, "hrmdb", "hrm"), "hrm").await;
+                let o = if mode == "create" { opts(|o| o.create_roles = Some(true)) } else { None };
+                if mode == "keep-foreign" {
+                    // PostgreSQL 16: a CREATEROLE user may not grant itself roles made
+                    // by someone else — say exactly that, before touching anything
+                    let err = match run_restore(&state, "hrm".into(), file.clone(), o).await {
+                        Err(e) => e.to_string(),
+                        Ok(x) => panic!("{kind} keep-foreign must stop, got {}", x.message),
+                    };
+                    assert!(err.contains("only do that as a member of \"odoo15\"") && err.contains("GRANT \"odoo15\" TO hrm"), "{kind}: {err}");
+                    let left = exec(&state, "hrm", "SELECT count(*) AS n FROM pg_tables WHERE tablename = 'hr_employee'").await;
+                    assert_eq!(n(&left[0], "n"), 0, "{kind}: nothing restored");
+                    eprintln!("CHK non-superuser {kind} keep (roles not grantable): {}", err.lines().next().unwrap_or(""));
+                    state.registry.disconnect("hrm").await.unwrap();
+                    exec(&state, "pg", "DROP DATABASE hrmdb WITH (FORCE)").await;
+                    exec(&state, "pg", "DROP ROLE odoo15").await;
+                    exec(&state, "pg", "DROP ROLE \"Report Team\"").await;
+                    continue;
+                }
+                let out = run_restore(&state, "hrm".into(), file.clone(), o)
+                    .await
+                    .unwrap_or_else(|e| panic!("{kind} {mode} as a non-superuser: {e}"));
+                assert_eq!(n(&exec(&state, "hrm", "SELECT count(*) AS n FROM hr_employee").await[0], "n"), 250, "{kind} {mode} rows");
+                let owner = exec(&state, "hrm", "SELECT tableowner AS o FROM pg_tables WHERE tablename = 'hr_employee'").await;
+                assert_eq!(owner[0]["o"], "odoo15", "{kind} {mode} owner kept");
+                let fowner = exec(&state, "hrm", "SELECT pg_get_userbyid(proowner) AS o FROM pg_proc WHERE proname = 'grant_note'").await;
+                assert_eq!(fowner[0]["o"], "odoo15", "{kind} {mode} function owner kept");
+                let g = exec(&state, "hrm", "SELECT has_table_privilege('Report Team', 'hr_employee', 'SELECT') AS g").await;
+                assert_eq!(g[0]["g"], true, "{kind} {mode}: grant restored");
+                let joined = out.notes.iter().any(|x| x.contains("hrm (not a superuser) was made a member of odoo15"));
+                assert_eq!(joined, mode == "create", "{kind} {mode}: {:?}", out.notes);
+                assert!(out.notes.iter().any(|x| x.contains("odoo15 on public")), "{kind} {mode}: {:?}", out.notes);
+                eprintln!("CHK non-superuser {kind} {mode}: {:?}", out.notes);
+                state.registry.disconnect("hrm").await.unwrap();
+                exec(&state, "pg", "DROP DATABASE hrmdb WITH (FORCE)").await;
+                exec(&state, "pg", "DROP ROLE odoo15").await;
+                exec(&state, "pg", "DROP ROLE \"Report Team\"").await;
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Bench (ignored): round trips through the SSH tunnel with Nagle on / off — a
+// restore over SSH is thousands of small request/response round trips.
+// cargo test --test backup_integration bench_ssh_tunnel_round_trips -- --ignored --nocapture
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore]
+fn bench_ssh_tunnel_round_trips() {
+    on_big_stack(async move {
+        use database_studio_lib::connections::profile::SshAuthMethod;
+        let c = GenericImage::new("postgres", "16-alpine")
+            .with_exposed_port(5432.tcp())
+            .with_env_var("POSTGRES_PASSWORD", PASS)
+            .with_env_var("POSTGRES_DB", "testdb")
+            .start()
+            .await
+            .unwrap();
+        let pg_port = c.get_host_port_ipv4(5432).await.unwrap();
+        let ssh_port = ssh_forward::start(&[("db.internal:5432", format!("127.0.0.1:{pg_port}"))]).await;
+        let state = app_state();
+        let script = tmp("round-trips.sql");
+        std::fs::write(&script, "SELECT 1;\n".repeat(3000)).unwrap();
+        for (i, flag) in ["0", "1", "0", "1"].iter().enumerate() {
+            std::env::set_var("DBSTUDIO_SSH_NODELAY", flag);
+            let id = format!("rt{i}");
+            let mut p = profile(&id, SystemType::Postgres, 5432, "testdb", "postgres");
+            p.host = "db.internal".into();
+            p.ssh = SshConfig {
+                enabled: true,
+                host: "127.0.0.1".into(),
+                port: ssh_port,
+                user: "tester".into(),
+                auth: SshAuthMethod::Password,
+                password_enc: String::new(),
+                key_path: String::new(),
+            };
+            state.registry.connect(p, PASS.into(), "test123".into()).await.expect("tunnel");
+            let t = Instant::now();
+            for _ in 0..500 {
+                exec(&state, &id, "SELECT 1 AS x").await;
+            }
+            let q = t.elapsed();
+            let t = Instant::now();
+            run_restore(&state, id.clone(), script.clone(), None).await.expect("psql through the tunnel");
+            let r = t.elapsed();
+            eprintln!("BENCH nodelay={} 500 queries {:?} ({:.2} ms each) · psql 3000 statements {:?} ({:.2} ms each)",
+                if *flag == "1" { "on " } else { "off" }, q, q.as_secs_f64() * 1000.0 / 500.0, r, r.as_secs_f64() * 1000.0 / 3000.0);
+            state.registry.disconnect(&id).await.unwrap();
+        }
+        std::env::remove_var("DBSTUDIO_SSH_NODELAY");
     });
 }

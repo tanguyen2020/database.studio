@@ -392,8 +392,18 @@ pub fn datapump_only_already_exists(error_lines: &[String]) -> bool {
     !ora.is_empty() && ora.iter().all(|l| l.contains("ORA-31684"))
 }
 
+///
+/// pg_restore -j shares one stderr between its workers, so a line can hold the
+/// pieces of two messages (`pg_restore:pg_restore:  error: from TOC entry …`):
+/// the context lines pg_restore prints around a failed query (`from TOC entry`,
+/// `while PROCESSING TOC`) are therefore not errors of their own. Any line that
+/// carries a server `ERROR:` must be the transaction_timeout one, and some line
+/// must carry that error at all.
 pub fn pg_only_transaction_timeout_errors(error_lines: &[String]) -> bool {
-    !error_lines.is_empty() && error_lines.iter().all(|l| l.contains("transaction_timeout"))
+    let timeout = |l: &str| l.contains("transaction_timeout");
+    let context = |l: &str| l.contains("from TOC entry") || l.contains("while PROCESSING TOC") || l.contains("while INITIALIZING");
+    error_lines.iter().any(|l| timeout(l))
+        && error_lines.iter().all(|l| if l.contains("ERROR:") { timeout(l) } else { timeout(l) || context(l) })
 }
 
 /// `-- Retrieving table structure for table orders...` (mysqldump / mariadb-dump --verbose)
@@ -1308,6 +1318,77 @@ pub fn pg_line_roles(line: &str) -> Vec<String> {
     out
 }
 
+/// The schema an object name is qualified with: `public` in `public.hr_employee`,
+/// `My App` in `"My App"."t"`, `hr` in `hr.f(integer)`; None when unqualified.
+pub fn pg_qualifier(head: &str) -> Option<String> {
+    let mut last: Option<String> = None; // identifier that ended right here
+    let mut cur = String::new();
+    let mut chars = head.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                let mut name = String::new();
+                while let Some(q) = chars.next() {
+                    if q == '"' {
+                        if chars.peek() == Some(&'"') {
+                            chars.next();
+                            name.push('"');
+                        } else {
+                            break;
+                        }
+                    } else {
+                        name.push(q);
+                    }
+                }
+                cur.clear();
+                last = Some(name);
+            }
+            '.' => {
+                if !cur.is_empty() {
+                    return Some(cur.to_ascii_lowercase());
+                }
+                return last;
+            }
+            '(' => return None,
+            c if c.is_alphanumeric() || c == '_' || c == '$' => {
+                last = None;
+                cur.push(c);
+            }
+            _ => {
+                cur.clear();
+                last = None;
+            }
+        }
+    }
+    None
+}
+
+/// Who a statement-level line hands objects to, and in which schema: the role of
+/// `ALTER … OWNER TO role` (with the object's schema) and the roles of
+/// `ALTER DEFAULT PRIVILEGES FOR ROLE r …`. A restoring user who is not a
+/// superuser may only do that as a member of the role, and an object's new owner
+/// must be allowed to create in its schema.
+pub fn pg_owner_targets(line: &str) -> Vec<(String, Option<String>)> {
+    let t = line.trim_end().trim_end_matches(';');
+    let up = t.to_ascii_uppercase();
+    if up.starts_with("ALTER DEFAULT PRIVILEGES ") {
+        if let Some(i) = up.find(" FOR ROLE ").or_else(|| up.find(" FOR USER ")) {
+            let rest = &t[i + 10..];
+            let r_up = rest.to_ascii_uppercase();
+            let end = r_up.find(" IN SCHEMA ").or_else(|| r_up.find(" GRANT ")).or_else(|| r_up.find(" REVOKE ")).unwrap_or(rest.len());
+            return pg_role_list(&rest[..end]).into_iter().map(|r| (r, None)).collect();
+        }
+        return Vec::new();
+    }
+    if !up.starts_with("ALTER ") {
+        return Vec::new();
+    }
+    let Some(i) = after_last_kw(t, "OWNER TO") else { return Vec::new() };
+    let head = &t[6..i.saturating_sub(10)];
+    let schema = pg_qualifier(head);
+    pg_role_list(&t[i..]).into_iter().map(|r| (r, schema.clone())).collect()
+}
+
 /// Every role a plain pg_dump script refers to, sorted and unique.
 pub fn pg_script_roles<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut st = PgScriptState::default();
@@ -1326,6 +1407,34 @@ pub fn pg_script_roles<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transaction_timeout_errors_survive_interleaved_parallel_output() {
+        use super::pg_only_transaction_timeout_errors as ok;
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tt = "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"";
+        // what pg_restore -j printed in a real run (two workers on one pipe)
+        assert!(ok(&v(&[tt, "pg_restore:pg_restore:  error: from TOC entry 215; 1259 16387 TABLE hr_employee odoo15", tt])));
+        assert!(ok(&v(&[tt])));
+        // a real error, glued or not, still fails the run
+        assert!(!ok(&v(&[tt, "pg_restore: error: could not execute query: ERROR:  relation \"t\" already exists"])));
+        assert!(!ok(&v(&[tt, "pg_restore:pg_restore:  error: from TOC entry 9; ERROR:  permission denied for schema public"])));
+        assert!(!ok(&v(&["pg_restore: error: could not open input file"])));
+        assert!(!ok(&v(&["pg_restore: error: from TOC entry 215; TABLE t"])), "context alone is not the tolerated error");
+    }
+    #[test]
+    fn pg_owner_targets_name_role_and_schema() {
+        use super::{pg_owner_targets, pg_qualifier};
+        assert_eq!(pg_owner_targets("ALTER TABLE public.hr_employee OWNER TO odoo15;"), vec![("odoo15".to_string(), Some("public".to_string()))]);
+        assert_eq!(pg_owner_targets("ALTER FUNCTION hr.f(integer, public.t) OWNER TO \"Report Team\";"), vec![("Report Team".to_string(), Some("hr".to_string()))]);
+        assert_eq!(pg_owner_targets("ALTER TABLE \"My App\".\"T.x\" OWNER TO odoo15;"), vec![("odoo15".to_string(), Some("My App".to_string()))]);
+        assert_eq!(pg_owner_targets("ALTER SCHEMA hr OWNER TO odoo15;"), vec![("odoo15".to_string(), None)]);
+        assert_eq!(pg_owner_targets("ALTER DEFAULT PRIVILEGES FOR ROLE odoo15 IN SCHEMA hr GRANT SELECT ON TABLES TO \"Report Team\";"), vec![("odoo15".to_string(), None)]);
+        assert!(pg_owner_targets("GRANT SELECT ON TABLE public.t TO odoo15;").is_empty());
+        assert!(pg_owner_targets("ALTER TABLE public.t ALTER COLUMN id SET DEFAULT 1;").is_empty());
+        assert_eq!(pg_qualifier("MATERIALIZED VIEW Public.v"), Some("public".into()));
+        assert_eq!(pg_qualifier("LARGE OBJECT 1234"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -87,8 +87,21 @@ fn ssh_keepalive_interval() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+/// Nagle on the SSH socket, overridable with `DBSTUDIO_SSH_NODELAY=0`.
+///
+/// Database traffic through a tunnel is many small request/response round trips
+/// (psql sends every statement and waits for its reply). With Nagle's algorithm
+/// on — russh's default — a small write that follows unacknowledged data waits
+/// for the peer's (delayed) ACK, up to 200ms on Windows, on every round trip: a
+/// restore of tens of thousands of statements then takes hours instead of
+/// minutes. OpenSSH sets TCP_NODELAY on interactive sessions for the same reason.
+fn ssh_nodelay() -> bool {
+    !matches!(std::env::var("DBSTUDIO_SSH_NODELAY").as_deref(), Ok("0") | Ok("false"))
+}
+
 fn client_config() -> client::Config {
     client::Config {
+        nodelay: ssh_nodelay(),
         keepalive_interval: Some(ssh_keepalive_interval()),
         keepalive_max: SSH_KEEPALIVE_MAX,
         // Never close the session just because it is idle: the tunnel stays open
@@ -157,6 +170,7 @@ impl BrokerForwards {
         let task = tokio::spawn(async move {
             loop {
                 let Ok((socket, peer)) = listener.accept().await else { break };
+                let _ = socket.set_nodelay(ssh_nodelay());
                 let me2 = Arc::clone(&me);
                 let target = host_owned.clone();
                 tokio::spawn(async move {
@@ -303,6 +317,8 @@ pub async fn open_tunnel(
             let Ok((mut socket, peer)) = listener.accept().await else {
                 break;
             };
+            // the client side of the forward too: small writes leave at once
+            let _ = socket.set_nodelay(ssh_nodelay());
             let session = Arc::clone(&fwd_session);
             let target_host = target_host.clone();
             let forwards = fwd_forwards.clone();
