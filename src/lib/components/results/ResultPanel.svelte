@@ -462,7 +462,7 @@
           onkeydown={(e) => e.key === 'Enter' && (rawError = null)}
           role="button"
           tabindex="0"
-          style="font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer;font-weight:600"
+          style="font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer;font-weight:600"
         >Close</span>
       </div>
     </div>
@@ -485,7 +485,7 @@
         <div class="mono" style="font-size:var(--px-11_5);color:var(--error);white-space:pre-wrap;word-break:break-word">{exportJob.error}</div>
       {:else}
         <div style="height:var(--px-8);border-radius:var(--px-6);background:var(--panel);overflow:hidden;border:var(--px-1) solid var(--border)">
-          <div style="height:100%;width:{exportJob.pct}%;background:var(--primary);transition:width .15s ease"></div>
+          <div style="height:100%;width:{exportJob.pct}%;background:var(--primary-solid);transition:width .15s ease"></div>
         </div>
         <div class="mono" style="font-size:var(--px-11);color:var(--muted);text-align:right;margin-top:var(--px-5)">{exportJob.pct}%</div>
       {/if}
@@ -519,8 +519,8 @@
   }
   .rp-count.bad {
     color: var(--hex-fff);
-    background: var(--error);
-    border-color: var(--error);
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
   }
   .rp-hide:hover {
     background: color-mix(in srgb, var(--error) 18%, transparent);

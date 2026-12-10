@@ -243,7 +243,7 @@
             <td class="ds-time" style="color:var(--tbl-meta)">{r.at}</td>
             <td class="mono" style="font-size:var(--px-12);color:var(--tbl-subject);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title={r.m.routing_key}>{r.m.routing_key || '—'}</td>
             <td style="color:var(--tbl-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{exchangeLabel(r.m.exchange)}</td>
-            <td class="ds-num" style="color:var(--syntax-number)">{formatPayloadBytes(r.m.payload_bytes)}</td>
+            <td class="ds-num" style="color:var(--data-number)">{formatPayloadBytes(r.m.payload_bytes)}</td>
             <td style="max-width:var(--px-560)">{#if payloadText(r.m).binary}<span class="mono" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--px-12);color:var(--muted)" title={r.m.payload}>{payloadPreview(r.m)}</span>{:else}<PayloadPreview text={payloadText(r.m).text} />{/if}</td>
             <td style="white-space:nowrap">
               <span onclick={() => (viewing = r)} onkeydown={(e) => e.key === 'Enter' && (viewing = r)} role="button" tabindex="0" title="View payload" class="ds-act" style="color:var(--muted)"><Icon name="expand" size={13} /></span>

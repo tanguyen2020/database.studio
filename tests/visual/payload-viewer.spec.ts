@@ -162,8 +162,8 @@ for (const view of [
     expect(copy, 'no Copy button in the payload popup').toBeTruthy()
     expect(close, 'no Close button in the payload popup').toBeTruthy()
 
-    // Copy carries the app accent with white text
-    expect(copy!.bg).toBe(await varColor(page, '--primary'))
+    // Copy carries the filled accent (--primary-solid: white text 4.5:1, WCAG AA)
+    expect(copy!.bg).toBe(await varColor(page, '--primary-solid'))
     expect(copy!.fg).toBe('rgb(255, 255, 255)')
     // Close is secondary but visibly bordered, and different from Copy
     expect(close!.bg).not.toBe(copy!.bg)

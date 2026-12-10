@@ -591,7 +591,7 @@
   }
   .tr-bar-fill {
     height: 100%;
-    background: var(--primary);
+    background: var(--primary-solid);
     transition: width 0.2s ease;
   }
   .tr-progress-line {

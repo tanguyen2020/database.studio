@@ -108,7 +108,7 @@
             {#each sent as m, i (i)}
               <tr onclick={() => reuse(m)} onkeydown={(e) => e.key === 'Enter' && reuse(m)} role="button" tabindex="0" style="cursor:pointer">
                 <td class="ds-num" style="color:var(--muted);width:1%">{m.partition}</td>
-                <td class="ds-num" style="color:var(--syntax-number);width:1%">{m.offset}</td>
+                <td class="ds-num" style="color:var(--data-number);width:1%">{m.offset}</td>
                 <td class="mono" style="color:var(--syntax-function)">{m.key}</td>
                 <td class="mono" style="color:var(--syntax-string);max-width:var(--px-420);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{m.value}</td>
               </tr>

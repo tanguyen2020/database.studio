@@ -175,7 +175,7 @@
     color: var(--syntax-string);
   }
   .t-number {
-    color: var(--syntax-number);
+    color: var(--data-number);
   }
   .jt-pill {
     padding: 0 var(--px-6);

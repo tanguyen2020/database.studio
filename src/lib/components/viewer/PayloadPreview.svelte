@@ -52,7 +52,7 @@
     color: var(--syntax-string);
   }
   .t-number {
-    color: var(--syntax-number);
+    color: var(--data-number);
   }
   .t-bool {
     color: var(--syntax-keyword);

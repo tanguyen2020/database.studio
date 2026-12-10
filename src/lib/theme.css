@@ -25,7 +25,7 @@
   --text: #1c2230;
   --text2: #485063;
   /* secondary text: >= 4.5:1 on white, sidebar and page (WCAG AA for small text) */
-  --muted: #646c7b;
+  --muted: #565e6d; /* WCAG AA: 4.5:1 on group headers and tinted rows */
   --header: #f8f9fb;
   --hover: #eceef2;
 
@@ -40,7 +40,7 @@
   /* FerretDB navy (#042133) in light mode; a light tint in dark so the mark never vanishes */
   --brand-ferretdb-ink: #042133;
   --tbl-cell: #4b5363;
-  --tbl-zero: #8b92a0;
+  --tbl-zero: #5f6775; /* quieter than --tbl-cell, still 4.5:1 */
   --tbl-th: #5b6372;
   /* grouped tables (NATS stream → subject): the parent row is a quiet band, the
      children read in a soft amber hung off a thin guide line */
@@ -52,7 +52,7 @@
      so the row lifts off its neighbours without competing with the selected row */
   --row-hover: color-mix(in srgb, var(--primary) 10%, var(--surface));
   --row-hover-shadow: inset 3px 0 0 color-mix(in srgb, var(--primary) 70%, transparent);
-  --primary: #4f6bed;
+  --primary: #3a54cf; /* WCAG AA: text 4.5:1 on tinted rows, white on it 6.3:1 */
   --grid-zebra: #fafbfc;
   --grid-select: #4f6bed;
   --sidebar: #f1f2f5;
@@ -72,6 +72,15 @@
   --shadow-md: 0 6px 16px -4px rgba(16, 24, 40, 0.12), 0 2px 6px -2px rgba(16, 24, 40, 0.06);
   --shadow-lg: 0 20px 40px -12px rgba(16, 24, 40, 0.22), 0 6px 14px -6px rgba(16, 24, 40, 0.1);
   --ring-soft: color-mix(in srgb, var(--primary) 28%, transparent);
+  /* WCAG 2.2 AA tokens (dark overrides below):
+     --primary-solid  filled buttons / selections that carry white text (>= 4.5:1)
+     --control-border the boundary of a text field / select / checkbox (>= 3:1, 1.4.11)
+     --focus-ring     the keyboard focus outline (>= 3:1 against the page, 1.4.11) */
+  --primary-solid: var(--primary);
+  --control-border: #7f8797; /* WCAG AA 1.4.11: field boundaries 3:1 */
+  --focus-ring: var(--primary);
+  /* numbers in data views (grids, tables); the editor keeps --syntax-number */
+  --data-number: #8a5300;
 
   /* ER diagram — resting relationship lines and the canvas dot grid */
   --er-edge-color: #9aa4b6;
@@ -91,7 +100,7 @@
   --border2: #333844;
   --text: #e8eaef;
   --text2: #a8aebb;
-  --muted: #868d9c; /* >= 4.5:1 on every dark surface incl. hover */
+  --muted: #9097a6; /* >= 4.5:1 on every dark surface incl. hover, row hover and tinted headers */
   --header: #14161b;
   --hover: #22252e;
 
@@ -104,20 +113,24 @@
   --brand-opensearch-ink: #dbe7f3;
   --brand-ferretdb-ink: #c9d7e8;
   --tbl-cell: #9aa1ad;
-  --tbl-zero: #636a78;
+  --tbl-zero: #8a91a0; /* zeros stay quieter than --tbl-cell but readable (4.5:1) */
   --tbl-th: #8d94a2;
   --tbl-group: #1d2028;
   --tbl-child: #d2b08a;
   --tbl-guide: #363b47;
   --row-hover: color-mix(in srgb, var(--primary) 15%, var(--surface));
   --row-hover-shadow: inset 3px 0 0 color-mix(in srgb, var(--primary) 80%, transparent);
-  --primary: #6b84ff;
+  --primary: #7a90ff; /* text / links on dark: 4.5:1 even on a primary-tinted row */
   --grid-zebra: #181a20;
-  --grid-select: #5872f0;
+  --grid-select: #4d66e3; /* white text 4.86:1 */
+  --data-number: var(--syntax-number);
+  --primary-solid: #4d66e3; /* white text 4.86:1 — --primary itself is for text on dark */
+  --control-border: #6b7385; /* field boundaries 3.3:1 or more on every surface */
+  --focus-ring: var(--primary); /* 5.6:1 on the page */
   --sidebar: #14161b;
-  --danger-solid: #dc3e42;
-  --danger-solid-hover: #e5484d;
-  --danger-solid-active: #c4353a;
+  --danger-solid: #ce393d; /* white text 4.91:1 */
+  --danger-solid-hover: #b83236;
+  --danger-solid-active: #a42c30;
   --danger-soft: rgba(229, 72, 77, 0.16);
   --danger-text: #ff8b8e;
   --danger-ring: rgba(229, 72, 77, 0.35);
@@ -157,7 +170,7 @@ body {
 
 /* Soft, consistent focus ring for keyboard users (mouse clicks stay clean). */
 :where(button, [role='button'], a, select, summary):focus-visible {
-  outline: 2px solid var(--ring-soft);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 :where(input, textarea, select):focus {
@@ -263,11 +276,11 @@ body {
  * dark mode. WebView2 on Windows honours the CSS background, which hid it. */
 :root {
   color-scheme: light;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23646c7b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23565e6d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 :root.dark {
   color-scheme: dark;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23868d9c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239097a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 :where(input[type='range'], progress) {
   accent-color: var(--primary);
@@ -285,7 +298,7 @@ body {
   height: 14px;
   margin: 0;
   vertical-align: middle;
-  border: 1px solid var(--border2);
+  border: 1px solid var(--control-border);
   border-radius: 4px;
   background-color: var(--raised);
   background-repeat: no-repeat;
@@ -295,18 +308,35 @@ body {
 :where(input[type='radio']) {
   border-radius: 50%;
 }
+/* WCAG 2.2 AA 1.4.11 (both themes): a text field / select / textarea needs a boundary of
+   3:1 against its surroundings. Fields take their border colour from many places
+   (inline styles, component classes), so this wins with !important — but never
+   over focus, hover, an open dropdown, a disabled or an invalid field. Fields drawn
+   without a border (a search box inside its frame, grid cell editors) have none
+   to recolour. */
+:is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']):not([type='color']), select, textarea):not(
+    :focus,
+    :hover,
+    :disabled,
+    .invalid,
+    [aria-invalid='true'],
+    [aria-expanded='true'],
+    .monaco-editor *
+  ) {
+  border-color: var(--control-border) !important;
+}
 :where(input[type='checkbox']:not(.um-switch), input[type='radio']):hover:not(:disabled) {
   border-color: var(--primary);
 }
 :where(input[type='checkbox']:not(.um-switch)):checked {
   border-color: var(--primary);
-  background-color: var(--primary);
+  background-color: var(--primary-solid);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-size: 10px 10px;
 }
 :where(input[type='checkbox']:not(.um-switch)):indeterminate {
   border-color: var(--primary);
-  background-color: var(--primary);
+  background-color: var(--primary-solid);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
   background-size: 10px 10px;
 }
@@ -404,7 +434,7 @@ optgroup {
 .eg-btn:focus-visible,
 .pv-btn:focus-visible,
 .cfm-btn:focus-visible {
-  outline: 2px solid var(--ring-soft);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .eg-btn.primary,
@@ -412,14 +442,14 @@ optgroup {
 .cfm-btn.primary {
   color: #fff;
   font-weight: 600;
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-solid);
+  border-color: var(--primary-solid);
 }
 .eg-btn.primary:hover,
 .pv-btn.primary:hover,
 .cfm-btn.primary:hover {
-  background: color-mix(in srgb, var(--primary) 88%, #000);
-  border-color: color-mix(in srgb, var(--primary) 88%, #000);
+  background: color-mix(in srgb, var(--primary-solid) 88%, #000);
+  border-color: color-mix(in srgb, var(--primary-solid) 88%, #000);
 }
 /* Destructive. `.ds-danger` paints ANY element (incl. ones sized inline) the same
    way, so every Drop / Delete / Truncate button looks and reacts alike. Hover is a
@@ -528,11 +558,11 @@ optgroup {
  * values on graphite. Only the ES screens use these.
  */
 :root {
-  --es-accent: #00857e;
+  --es-accent: #007069;
   --es-accent-soft: #e6f6f5;
-  --es-green: #007e5c;
+  --es-green: #006b4f;
   --es-green-soft: #e3f4ee;
-  --es-yellow: #966b03;
+  --es-yellow: #7d5a02;
   --es-yellow-soft: #fdf3d8;
   --es-red: #bd271e;
   --es-red-soft: #fbe9e7;
@@ -681,7 +711,7 @@ optgroup {
   padding: 0 10px;
   min-width: 0;
   background: var(--raised);
-  border: 1px solid var(--border2);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   color: var(--muted);
 }
@@ -1121,7 +1151,7 @@ tr[aria-selected='true'] .ds-state {
   background: transparent;
 }
 .ds-viewtabs > [role='tab']:focus-visible {
-  outline: 2px solid var(--ring-soft);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 .ds-viewtabs .ds-count {
@@ -1281,7 +1311,7 @@ tr[aria-selected='true'] .ds-state {
   color: var(--primary);
 }
 .ds-tbtn:focus-visible {
-  outline: 2px solid var(--ring-soft);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .ds-tbtn[aria-pressed='true'],
@@ -1300,7 +1330,7 @@ tr[aria-selected='true'] .ds-state {
   box-shadow: none;
 }
 .ds-tbtn.primary {
-  background: var(--primary);
+  background: var(--primary-solid);
   border-color: var(--primary);
   color: #fff;
 }
@@ -1308,7 +1338,7 @@ tr[aria-selected='true'] .ds-state {
   color: #fff;
 }
 .ds-tbtn.primary:hover:not([aria-disabled='true']) {
-  background: color-mix(in srgb, var(--primary) 88%, #000);
+  background: color-mix(in srgb, var(--primary-solid) 88%, #000);
   color: #fff;
 }
 .ds-tbtn.primary:hover:not([aria-disabled='true']) > svg {
@@ -1329,7 +1359,7 @@ tr[aria-selected='true'] .ds-state {
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
   font-size: 10.5px;
   font-weight: 700;
@@ -1367,7 +1397,7 @@ tr[aria-selected='true'] .ds-state {
   background: color-mix(in srgb, var(--primary) 7%, var(--raised));
 }
 .ds-pager > [role='button']:focus-visible {
-  outline: 2px solid var(--ring-soft);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .ds-pager > [role='button'][aria-disabled='true'] {
@@ -1436,7 +1466,7 @@ tr[aria-selected='true'] .ds-state {
   --dk-brand-ink: #000000;
   --dk-accent: #8a6400;
   --dk-accent-soft: #fdf6d3;
-  --dk-green: #157f3c;
+  --dk-green: #116b33;
   --dk-green-soft: #e1f3e8;
   --dk-red: #c0392b;
   --dk-red-soft: #fbe8e5;
@@ -1463,10 +1493,10 @@ tr[aria-selected='true'] .ds-state {
    popup is a rounded card with a search box on top; the chosen row is tinted with
    a check mark on the right. */
 :root {
-  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%234f6bed' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%233a54cf' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 :root.dark {
-  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%236b84ff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 5l4-4 4 4' fill='none' stroke='%237a90ff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 select:not([multiple]):not([size])[aria-expanded='true'] {
   background-image: var(--select-chevron-up) !important;
@@ -1495,7 +1525,7 @@ select:not([multiple]):not([size])[aria-expanded='true'] {
   padding: 0 10px 0 32px;
   border: 1.5px solid var(--border2);
   border-radius: 8px;
-  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.5' fill='none' stroke='%23868d9c' stroke-width='1.5'/%3E%3Cpath d='M10.5 10.5L14 14' stroke='%23868d9c' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 11px center / 14px;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.5' fill='none' stroke='%239097a6' stroke-width='1.5'/%3E%3Cpath d='M10.5 10.5L14 14' stroke='%239097a6' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 11px center / 14px;
   color: var(--text);
   font: inherit;
   font-size: 13px;
@@ -1608,4 +1638,11 @@ select:not([multiple]):not([size])[aria-expanded='true'] {
 [data-tab-pane][data-active='false'] * {
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* WCAG 2.2 AA: Monaco dims the detail text of a suggestion to 70%, which drops the
+   focused (accent) row below 4.5:1 — keep it at full strength there. */
+.suggest-widget .monaco-list .monaco-list-row.focused .details-label,
+.suggest-widget .monaco-list .monaco-list-row.focused .label-description {
+  opacity: 1 !important;
 }

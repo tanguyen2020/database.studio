@@ -620,7 +620,7 @@
               style="background:{rowBg(k)};cursor:default"
             >
               <td class="ds-num" style="white-space:nowrap;color:{cellColor(k, 'var(--muted)')}">{m.partition}</td>
-              <td class="ds-num" style="white-space:nowrap;color:{cellColor(k, 'var(--syntax-number)')}">{m.offset}</td>
+              <td class="ds-num" style="white-space:nowrap;color:{cellColor(k, 'var(--data-number)')}">{m.offset}</td>
               <td class="ds-time" style="white-space:nowrap;color:{cellColor(k, 'var(--tbl-cell)')}">{fmtTs(m.timestamp)}</td>
               {#if selGroupLag}
                 {@const st = stateOf(m) ?? 'unknown'}
@@ -720,8 +720,8 @@
   }
   .cm-mini.danger {
     color: var(--hex-fff);
-    background: var(--error);
-    border-color: var(--error);
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
     font-weight: 600;
   }
   .km-grid {

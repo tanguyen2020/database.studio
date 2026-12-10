@@ -350,7 +350,7 @@
   }
   :global(.mcp-client[aria-selected='true']) {
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
     border-color: var(--primary);
   }
   :global(.mcp-code-head) {

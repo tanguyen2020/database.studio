@@ -289,7 +289,7 @@
     border-color: color-mix(in srgb, var(--primary) 45%, var(--border2));
   }
   .wl-btn.primary {
-    background: var(--primary);
+    background: var(--primary-solid);
     border-color: var(--primary);
     color: var(--hex-fff);
   }

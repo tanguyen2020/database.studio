@@ -284,7 +284,7 @@
     inset: 0 auto 0 0;
     width: 35%;
     border-radius: var(--px-4);
-    background: var(--primary);
+    background: var(--primary-solid);
     animation: bp-indet 1.3s ease-in-out infinite;
   }
   .bp-bar.det span {

@@ -204,7 +204,7 @@
       </div>
       <div style="flex:none;display:flex;gap:var(--px-9);padding:var(--px-13) var(--px-18);border-top:var(--px-1) solid var(--border);background:var(--panel)">
         <span onclick={() => !running && testDataWizard.close()} onkeydown={(e) => e.key === 'Enter' && !running && testDataWizard.close()} role="button" tabindex="0" style="font-size:var(--px-12_5);background:var(--surface);border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer">Close</span>
-        <span onclick={() => !running && run()} onkeydown={(e) => e.key === 'Enter' && !running && run()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{running ? 'not-allowed' : 'pointer'};opacity:{running ? 0.6 : 1};font-weight:600">{running ? 'Generating…' : 'Generate'}</span>
+        <span onclick={() => !running && run()} onkeydown={(e) => e.key === 'Enter' && !running && run()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{running ? 'not-allowed' : 'pointer'};opacity:{running ? 0.6 : 1};font-weight:600">{running ? 'Generating…' : 'Generate'}</span>
       </div>
     </div>
   </div>

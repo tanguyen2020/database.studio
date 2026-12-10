@@ -598,7 +598,7 @@
                   <td style="color:var(--tbl-link);font-weight:600">{p.name}</td>
                   <td style="color:var(--tbl-subject)">{p.pattern}</td>
                   <td style="color:var(--tbl-meta)">{p.apply_to}</td>
-                  <td style="color:var(--syntax-number)">{p.priority}</td>
+                  <td style="color:var(--data-number)">{p.priority}</td>
                   <td style="color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:var(--px-300)" title={policySummary(p.definition)}>{policySummary(p.definition)}</td>
                   <td style="text-align:right;white-space:nowrap">
                     <span onclick={() => openPolicy(p)} onkeydown={(e) => e.key === 'Enter' && openPolicy(p)} role="button" tabindex="0" class="ru-link">Edit</span>
@@ -627,7 +627,7 @@
               <tr>
                 <td style="color:var(--tbl-link);font-weight:600">{v.name}</td>
                 <td style="color:var(--text2)">{v.description || '—'}</td>
-                <td style="color:var(--syntax-number)">{v.messages == null ? '?' : v.messages.toLocaleString('en-US')}</td>
+                <td style="color:var(--data-number)">{v.messages == null ? '?' : v.messages.toLocaleString('en-US')}</td>
                 <td style="text-align:right">
                   <span
                     onclick={() => askConfirm('Delete virtual host', `Delete virtual host "${v.name}"? Every queue, exchange, binding, message, permission and policy in it is deleted. This cannot be undone.`, 'Delete', async () => { await apply(`Deleted virtual host ${v.name}`, () => ipc.rabbitDeleteVhost(connId, v.name)) })}
@@ -916,7 +916,7 @@
   }
   .ru-chip.on {
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
     border-color: var(--primary);
   }
 </style>

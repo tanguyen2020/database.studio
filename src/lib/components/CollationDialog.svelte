@@ -164,7 +164,7 @@
         {#if running}
           <div style="font-size:var(--px-12);color:var(--text2)">Running… {progress} / {statements.length} statement(s) ({pct}%)</div>
           <div style="height:var(--px-10);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);overflow:hidden">
-            <div style="height:100%;width:{pct}%;background:var(--primary);transition:width .15s"></div>
+            <div style="height:100%;width:{pct}%;background:var(--primary-solid);transition:width .15s"></div>
           </div>
         {/if}
         {#if result !== null}
@@ -177,7 +177,7 @@
           <span onclick={() => (cancelFlag = true)} onkeydown={(e) => e.key === 'Enter' && (cancelFlag = true)} role="button" tabindex="0" class="ds-danger" style="margin-left:auto;font-size:var(--px-12_5);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Cancel</span>
         {:else}
           <span onclick={openInTab} onkeydown={(e) => e.key === 'Enter' && openInTab()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--surface);border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer">Open in SQL tab</span>
-          <span onclick={run} onkeydown={(e) => e.key === 'Enter' && run()} role="button" tabindex="0" style="font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Run now</span>
+          <span onclick={run} onkeydown={(e) => e.key === 'Enter' && run()} role="button" tabindex="0" style="font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Run now</span>
         {/if}
       </div>
     </div>

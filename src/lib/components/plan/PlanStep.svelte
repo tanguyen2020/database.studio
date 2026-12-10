@@ -219,7 +219,7 @@
     display: block;
     height: 100%;
     border-radius: var(--px-3);
-    background: var(--primary);
+    background: var(--primary-solid);
   }
   .hot .ps-bar > span { background: var(--sacc-amber); }
   .ps-pct {

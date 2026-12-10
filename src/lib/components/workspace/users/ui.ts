@@ -26,7 +26,7 @@ export const BTN =
   'font-size:var(--px-12);font-weight:500;background:var(--raised);border:var(--px-1) solid var(--border2);border-radius:var(--px-6);padding:var(--px-5) var(--px-11);cursor:pointer;box-shadow:var(--shadow-xs)'
 /** Primary (accent) button. */
 export const BTN_PRIMARY =
-  'font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-6) var(--px-14);cursor:pointer;font-weight:600'
+  'font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-6) var(--px-14);cursor:pointer;font-weight:600'
 
 /** Explainer strip under the header (states the engine's model) — an info callout. */
 export const EXPLAINER =

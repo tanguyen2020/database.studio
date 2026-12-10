@@ -64,7 +64,7 @@
           </div>
           <div style="height:var(--px-6);background:var(--panel);border-radius:var(--px-4);overflow:hidden">
             <div
-              style="height:100%;background:var(--primary);width:{updater.progress === null ? 100 : updater.progress}%;opacity:{updater.progress === null ? 0.4 : 1};transition:width .2s"
+              style="height:100%;background:var(--primary-solid);width:{updater.progress === null ? 100 : updater.progress}%;opacity:{updater.progress === null ? 0.4 : 1};transition:width .2s"
             ></div>
           </div>
         {/if}
@@ -85,7 +85,7 @@
           <button
             onclick={() => void updater.installNow()}
             disabled={busy}
-            style="background:var(--primary);border:none;border-radius:var(--px-7);padding:var(--px-7) var(--px-14);color:var(--hex-fff);font-weight:600;font-size:var(--px-12_5);cursor:{busy ? 'default' : 'pointer'};opacity:{busy ? 0.6 : 1}">
+            style="background:var(--primary-solid);border:none;border-radius:var(--px-7);padding:var(--px-7) var(--px-14);color:var(--hex-fff);font-weight:600;font-size:var(--px-12_5);cursor:{busy ? 'default' : 'pointer'};opacity:{busy ? 0.6 : 1}">
             {busy ? 'Installing…' : 'Update and restart'}
           </button>
         </div>

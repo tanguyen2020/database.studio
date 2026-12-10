@@ -1357,7 +1357,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
                   {:else if cell.text === ''}
                     <span style="font-size:var(--px-10);color:var(--muted);opacity:.6">''</span>
                   {:else}
-                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;{numericCols.has(col) && !isCellSelected && !isRowSelected && !isDeleted ? 'color:var(--syntax-number)' : ''}">{cell.text}</span>
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;{numericCols.has(col) && !isCellSelected && !isRowSelected && !isDeleted ? 'color:var(--data-number)' : ''}">{cell.text}</span>
                   {/if}
                   {#if hasJsonBadge(colTypes[col], rawVal)}
                     <!-- JSON/JSONB cell badge — port dòng 445; click opens the JSON
@@ -1575,7 +1575,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
           onkeydown={(e) => e.key === 'Enter' && (previewSql = null, apply())}
           role="button"
           tabindex="0"
-          style="font-size:var(--px-12_5);font-weight:600;background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer"
+          style="font-size:var(--px-12_5);font-weight:600;background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer"
         >Apply</span>
       </div>
     </div>
@@ -1679,7 +1679,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
             tabindex="0"
             aria-disabled={invalid}
             title={invalid ? 'Fix the JSON first' : 'Keep this value as a pending change'}
-            style="font-size:var(--px-12_5);font-weight:600;background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:{invalid ? 'default' : 'pointer'};opacity:{invalid ? 0.45 : 1}"
+            style="font-size:var(--px-12_5);font-weight:600;background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:{invalid ? 'default' : 'pointer'};opacity:{invalid ? 0.45 : 1}"
           >Save</span>
         {:else}
           <span class="eg-btn" style="margin-left:auto" role="button" tabindex="0"
@@ -1690,7 +1690,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
             onkeydown={(e) => e.key === 'Enter' && (jsonCell = null)}
             role="button"
             tabindex="0"
-            style="font-size:var(--px-12_5);font-weight:600;background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer"
+            style="font-size:var(--px-12_5);font-weight:600;background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer"
           >Close</span>
         {/if}
       </div>
@@ -1720,7 +1720,7 @@ Original: ${was.isNull ? nullLabel : was.text}`
   }
   .col-grip:hover,
   .col-grip.dragging {
-    background: var(--primary);
+    background: var(--primary-solid);
   }
   /* grid toolbars — shared rule (theme.css: .ds-tbtn / .ds-pager) */
   .rg-bar,

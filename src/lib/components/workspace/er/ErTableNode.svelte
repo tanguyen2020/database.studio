@@ -219,7 +219,7 @@
     width: var(--px-8);
     height: var(--px-14);
     border-radius: var(--px-4);
-    background: var(--primary);
+    background: var(--primary-solid);
     border: var(--px-2) solid var(--panel);
     opacity: 0;
     transition: opacity 0.12s ease;

@@ -457,7 +457,7 @@
               <span style="font-size:var(--px-28);color:var(--error)">⚠</span>
               <div style="font-size:var(--px-14);font-weight:600;color:var(--text)">Tab error</div>
               <div class="mono" style="font-size:var(--px-11_5);max-width:var(--px-460);text-align:center;color:var(--text2);white-space:pre-wrap">{String(error)}</div>
-              <span onclick={reset} onkeydown={(e) => e.key === 'Enter' && reset()} role="button" tabindex="0" style="font-size:var(--px-12);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-6) var(--px-16);cursor:pointer;font-weight:600">Retry</span>
+              <span onclick={reset} onkeydown={(e) => e.key === 'Enter' && reset()} role="button" tabindex="0" style="font-size:var(--px-12);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-6) var(--px-16);cursor:pointer;font-weight:600">Retry</span>
             </div>
           {/snippet}
           </svelte:boundary>

@@ -239,7 +239,7 @@
     bottom: 0;
     width: 35%;
     border-radius: var(--px-4);
-    background: var(--primary);
+    background: var(--primary-solid);
     animation: scs-slide 1.3s ease-in-out infinite;
   }
   @keyframes scs-slide {

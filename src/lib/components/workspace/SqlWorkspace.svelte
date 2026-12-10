@@ -1245,9 +1245,9 @@
         role="button"
         tabindex="0"
         title="Run (F5) — runs the selection if any"
-        style="display:flex;align-items:center;gap:var(--px-7);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-5) var(--px-13);cursor:{isOrphan || !tab.connectionId ? 'not-allowed' : 'pointer'};opacity:{isOrphan || !tab.connectionId ? 0.5 : 1};font-weight:600;font-size:var(--px-12)"
+        style="display:flex;align-items:center;gap:var(--px-7);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-7);padding:var(--px-5) var(--px-13);cursor:{isOrphan || !tab.connectionId ? 'not-allowed' : 'pointer'};opacity:{isOrphan || !tab.connectionId ? 0.5 : 1};font-weight:600;font-size:var(--px-12)"
       >
-        <span>▶</span><span>Run</span><span class="mono" style="opacity:.7;font-size:var(--px-10)">F5</span>
+        <span>▶</span><span>Run</span><span class="mono" style="font-size:var(--px-10);font-weight:500">F5</span>
       </div>
     {/if}
 

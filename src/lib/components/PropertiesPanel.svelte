@@ -253,7 +253,7 @@
     font-size: var(--px-9_5);
     font-weight: 700;
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
     border-radius: var(--px-3);
     padding: var(--px-1) var(--px-6);
     text-transform: uppercase;

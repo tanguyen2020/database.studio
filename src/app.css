@@ -14,10 +14,10 @@
 
 :root {
   /* semantic aliases — trỏ về màu literal có thật trong prototype */
-  --success: var(--hex-27ae60);
-  --warn: var(--hex-f0a020);
-  --warn2: var(--hex-f0c674);
-  --error: var(--hex-e06c75);
+  --success: #116b33; /* token-exempt: light status text 4.5:1 (WCAG AA); dark keeps the prototype hex */
+  --warn: #92400e; /* token-exempt: light status text 4.5:1 (WCAG AA) */
+  --warn2: #8a5300; /* token-exempt: light status text 4.5:1 (WCAG AA) */
+  --error: #b42318; /* token-exempt: light status text 4.5:1 (WCAG AA) */
   /* --grid-select and --sidebar are defined in lib/theme.css (product theme). */
 
   /* shadcn-svelte mapping */
@@ -61,10 +61,10 @@
    * --grid-select / --sidebar above. */
   --sacc-blue: #1e40af; /* token-exempt: light-mode streaming accent */
   --sacc-cyan: #0f766e; /* token-exempt: light-mode streaming accent */
-  --sacc-green: #15803d; /* token-exempt: light-mode streaming accent */
+  --sacc-green: #116b33; /* token-exempt: light-mode streaming accent */
   --sacc-amber: #92400e; /* token-exempt: light-mode streaming accent */
-  --sacc-yellow: #a16207; /* token-exempt: light-mode streaming accent */
-  --sacc-orange: #c2410c; /* token-exempt: light-mode streaming accent */
+  --sacc-yellow: #7d5a02; /* token-exempt: light-mode streaming accent */
+  --sacc-orange: #a83d0a; /* token-exempt: light-mode streaming accent */
   --sacc-purple: #6d28d9; /* token-exempt: light-mode streaming accent */
   --sacc-mauve: #a21caf; /* token-exempt: light-mode streaming accent */
   --sacc-red: #b91c1c; /* token-exempt: light-mode streaming accent */
@@ -82,7 +82,7 @@
   --tbl-head: #1f2328; /* token-exempt: data-table header text */
   --tbl-meta: #57606a; /* token-exempt: data-table enum/meta column */
   --tbl-subject: #953800; /* token-exempt: data-table subject/monospace value */
-  --tbl-quiet: #8c959f; /* token-exempt: zero / em-dash placeholder */
+  --tbl-quiet: #5f6775; /* token-exempt: zero / em-dash placeholder */
   --tbl-alert: #a40e26; /* token-exempt: non-zero backlog */
   --tbl-zebra: #f6f8fa; /* token-exempt: even-row banding */
   --tbl-hover: #eaeef2; /* token-exempt: data-row hover */
@@ -98,23 +98,29 @@
   --env-stg-bg: #fbeecb; /* token-exempt: light env badge */
   --env-stg-fg: #8a6410; /* token-exempt: light env badge */
   --env-dev-bg: #dcf3e6; /* token-exempt: light env badge */
-  --env-dev-fg: #157f3c; /* token-exempt: light env badge */
+  --env-dev-fg: #116b33; /* token-exempt: light env badge */
   --env-local-bg: #ece9fb; /* token-exempt: light env badge */
   --env-local-fg: #6d3fc4; /* token-exempt: light env badge */
 }
 
 .dark {
+  /* status colours: the prototype hex (the light values above are darker for WCAG AA) */
+  --success: var(--hex-27ae60);
+  --warn: var(--hex-f0a020);
+  --warn2: var(--hex-f0c674);
+  --error: var(--hex-e06c75);
+
   /* SQL editor syntax palette — One Dark, via existing prototype hex tokens. */
   --syntax-keyword: var(--hex-c678dd);
   --syntax-string: var(--hex-98c379);
   --syntax-number: var(--hex-d19a66);
-  --syntax-comment: var(--hex-7f8a9e);
+  --syntax-comment: #8590a4; /* token-exempt: One Dark comment lifted to 4.5:1 (WCAG AA) */
   --syntax-function: var(--hex-61afef);
   --syntax-type: var(--hex-e5c07b);
   --syntax-operator: var(--hex-56b6c2);
 
   /* Streaming palette — dark mode keeps the exact original bright accents. */
-  --sacc-blue: var(--hex-5b9bd5);
+  --sacc-blue: #6aa6dd; /* token-exempt: brand blue lifted to 4.5:1 on tinted chips (WCAG AA) */
   --sacc-cyan: var(--hex-56b6c2);
   --sacc-green: var(--success);
   --sacc-amber: var(--warn2);
@@ -128,7 +134,7 @@
   --tbl-head: #e6edf3; /* token-exempt: data-table header text */
   --tbl-meta: #8b949e; /* token-exempt: data-table enum/meta column */
   --tbl-subject: #ffa657; /* token-exempt: data-table subject/monospace value */
-  --tbl-quiet: #6e7681; /* token-exempt: zero / em-dash placeholder */
+  --tbl-quiet: #8a91a0; /* token-exempt: zero / em-dash placeholder, 4.5:1 (WCAG AA) */
   --tbl-alert: #ff7b72; /* token-exempt: non-zero backlog */
   --tbl-zebra: #161b22; /* token-exempt: even-row banding */
   --tbl-hover: #1c2128; /* token-exempt: data-row hover */

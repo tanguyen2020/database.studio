@@ -85,7 +85,7 @@
     {/if}
     <div style="display:flex;gap:var(--px-4);margin-left:var(--px-6)">
       {#each filters as [key, label, count] (key)}
-        <span onclick={() => (flt = key)} onkeydown={(e) => e.key === 'Enter' && (flt = key)} role="button" tabindex="0" style="font-size:var(--px-11);border-radius:var(--px-6);padding:var(--px-3) var(--px-9);cursor:pointer;background:{flt === key ? 'var(--primary)' : 'var(--panel)'};color:{flt === key ? 'var(--hex-fff)' : 'var(--text2)'};border:var(--px-1) solid var(--border)">{label} {count}</span>
+        <span onclick={() => (flt = key)} onkeydown={(e) => e.key === 'Enter' && (flt = key)} role="button" tabindex="0" style="font-size:var(--px-11);border-radius:var(--px-6);padding:var(--px-3) var(--px-9);cursor:pointer;background:{flt === key ? 'var(--primary-solid)' : 'var(--panel)'};color:{flt === key ? 'var(--hex-fff)' : 'var(--text2)'};border:var(--px-1) solid var(--border)">{label} {count}</span>
       {/each}
     </div>
     <input bind:value={search} placeholder="Search…" class="mono" style="margin-left:auto;width:var(--px-150);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);padding:var(--px-4) var(--px-9);font-size:var(--px-12);color:var(--text);outline:none" />

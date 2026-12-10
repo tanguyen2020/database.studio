@@ -706,7 +706,7 @@
   .sc-prog-side { flex: none; width: var(--px-54); text-align: left; font-weight: 600; color: var(--text2); }
   .sc-prog-name { flex: none; width: var(--px-140); text-align: left; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sc-prog-bar { flex: 1; height: var(--px-6); border-radius: var(--px-3); background: var(--panel); overflow: hidden; }
-  .sc-prog-bar > span { display: block; height: 100%; background: var(--primary); border-radius: var(--px-3); transition: width 0.2s ease; }
+  .sc-prog-bar > span { display: block; height: 100%; background: var(--primary-solid); border-radius: var(--px-3); transition: width 0.2s ease; }
   .sc-prog-num { flex: none; width: var(--px-60); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
   /* summary */
@@ -747,8 +747,10 @@
     width: var(--px-17); height: var(--px-17); border-radius: 50%;
     font-size: var(--px-10_5); font-weight: 700; color: var(--hex-fff); background: var(--muted);
   }
-  .sc-badge.src { background: var(--primary); }
+  .sc-badge.src { background: var(--primary-solid); }
   .sc-badge.tgt { background: var(--sacc-amber); }
+  /* dark: the grey and amber badges are light — dark digits keep 4.5:1 (WCAG AA) */
+  :global(.dark) .sc-badge:not(.src) { color: var(--bg); }
   .sc-steps { list-style: none; margin: var(--px-10) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--px-10); text-align: left; max-width: var(--px-520); }
   .sc-steps li { display: flex; gap: var(--px-10); align-items: flex-start; font-size: var(--px-12_5); color: var(--text2); line-height: 1.5; }
   .sc-steps .sc-badge { margin-top: var(--px-2); }

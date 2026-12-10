@@ -504,7 +504,7 @@
           <option value="">—</option>{#each toCols as c (c)}<option value={c}>{c}</option>{/each}
         </select>
       </label>
-      <span onclick={addRelationship} onkeydown={(e) => e.key === 'Enter' && addRelationship()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-6);padding:var(--px-5) var(--px-12);cursor:pointer;font-weight:600">Add</span>
+      <span onclick={addRelationship} onkeydown={(e) => e.key === 'Enter' && addRelationship()} role="button" tabindex="0" style="font-size:var(--px-11_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-6);padding:var(--px-5) var(--px-12);cursor:pointer;font-weight:600">Add</span>
     </div>
   {/if}
   <!-- drop target: tables dragged from the Object Explorer land here (item 1) -->

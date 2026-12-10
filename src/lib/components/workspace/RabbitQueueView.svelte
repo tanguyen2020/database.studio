@@ -392,7 +392,7 @@
                   <td class="mono" style="font-size:var(--px-12);color:{cellColor(i, 'var(--tbl-subject)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title={m.routing_key}>{m.routing_key || '—'}</td>
                   <td style="color:{cellColor(i, 'var(--tbl-meta)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{exchangeLabel(m.exchange)}</td>
                   <td style="color:{cellColor(i, m.redelivered ? 'var(--sacc-amber)' : 'var(--tbl-quiet)')}">{m.redelivered ? 'yes' : 'no'}</td>
-                  <td class="ds-num" style="color:{cellColor(i, 'var(--syntax-number)')}">{formatPayloadBytes(m.payload_bytes)}</td>
+                  <td class="ds-num" style="color:{cellColor(i, 'var(--data-number)')}">{formatPayloadBytes(m.payload_bytes)}</td>
                   <td style="max-width:var(--px-560)">{#if payloadText(m).binary}<span class="mono" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--px-12);color:var(--muted)" title={m.payload}>{payloadPreview(m)}</span>{:else}<PayloadPreview text={payloadText(m).text} inverted={selIdx === i} />{/if}</td>
                   <td style="white-space:nowrap">
                     <span onclick={(e) => { e.stopPropagation(); view(m, i) }} onkeydown={(e) => e.key === 'Enter' && view(m, i)} role="button" tabindex="0" title="View payload" class="ds-act" style="color:{cellColor(i, 'var(--muted)')}"><Icon name="expand" size={13} /></span>

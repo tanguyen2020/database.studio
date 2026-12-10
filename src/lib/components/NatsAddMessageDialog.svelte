@@ -131,7 +131,7 @@
   }
   .na-btn.primary {
     color: var(--hex-fff);
-    background: var(--primary);
+    background: var(--primary-solid);
     border-color: var(--primary);
     font-weight: 600;
   }

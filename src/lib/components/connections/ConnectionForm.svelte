@@ -1240,7 +1240,7 @@
     transition: transform 0.15s;
   }
   .cm-toggle.on .cm-switch {
-    background: var(--primary);
+    background: var(--primary-solid);
   }
   .cm-toggle.on .cm-switch > span {
     transform: translateX(var(--px-14));

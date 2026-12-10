@@ -776,7 +776,7 @@
     color: var(--text2);
   }
   .rk-v.num {
-    color: var(--syntax-number);
+    color: var(--data-number);
     font-variant-numeric: tabular-nums;
   }
   .rk-idx {

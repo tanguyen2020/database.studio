@@ -163,7 +163,7 @@
             <span style="flex:none;font-size:var(--px-10);color:var(--text2)" title="Pinned">📌</span>
           {/if}
           <!-- dirtyMark: '●' hoặc chuỗi rỗng (dòng 4680) — span rỗng không chiếm width -->
-          <span style="flex:none;color:{tab.isDirty ? meta.accent : 'transparent'};font-size:var(--px-13)" title={tab.isDirty ? 'Unsaved changes' : ''}>{tab.isDirty ? '●' : ''}</span>
+          <span style="flex:none;color:{tab.isDirty ? `color-mix(in srgb, ${meta.accent} 78%, var(--text))` : 'transparent'};font-size:var(--px-13)" title={tab.isDirty ? 'Unsaved changes' : ''}>{tab.isDirty ? '●' : ''}</span>
           {#if closable}
             <span
               onclick={(e) => {

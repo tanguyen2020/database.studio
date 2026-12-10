@@ -269,12 +269,12 @@
             >
               <span role="cell" class="mono" style="padding:var(--px-5) var(--px-10);text-align:right;font-size:var(--px-10_5);color:{cellColor(i, 'var(--muted)')};{SEP}">{i + 1}</span>
               <span role="cell" class="mono" style="padding:var(--px-5) var(--px-12);color:{cellColor(i, 'var(--text)')};font-weight:{selIndex === i ? 600 : 500};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;{SEP}">{t.name}</span>
-              <span role="cell" class="mono" style="padding:var(--px-5) var(--px-12);text-align:right;color:{cellColor(i, 'var(--syntax-number)')};{SEP}">{formatBytes(t.data_length)}</span>
+              <span role="cell" class="mono" style="padding:var(--px-5) var(--px-12);text-align:right;color:{cellColor(i, 'var(--data-number)')};{SEP}">{formatBytes(t.data_length)}</span>
               <span
                 role="cell"
                 class="mono"
                 title={exact != null ? 'Exact count' : IS_TAURI ? 'Estimate — computing exact count…' : 'Estimate'}
-                style="padding:var(--px-5) var(--px-12);text-align:right;color:{cellColor(i, exact != null ? 'var(--syntax-number)' : 'var(--muted)')}"
+                style="padding:var(--px-5) var(--px-12);text-align:right;color:{cellColor(i, exact != null ? 'var(--data-number)' : 'var(--muted)')}"
               >{exact != null ? exact.toLocaleString() : t.row_estimate != null ? '~' + t.row_estimate.toLocaleString() : '—'}</span>
             </div>
       {/each}

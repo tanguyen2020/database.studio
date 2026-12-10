@@ -353,7 +353,7 @@
           {#if running || progress.total > 0}
             <div style="font-size:var(--px-12);color:var(--text2)">{running ? 'Importing' : 'Done'} — {progress.done} / {progress.total} rows ({pct}%)</div>
             <div style="height:var(--px-10);background:var(--panel);border:var(--px-1) solid var(--border);border-radius:var(--px-6);overflow:hidden">
-              <div style="height:100%;width:{pct}%;background:var(--primary);transition:width .15s"></div>
+              <div style="height:100%;width:{pct}%;background:var(--primary-solid);transition:width .15s"></div>
             </div>
           {/if}
           {#if result !== null}
@@ -363,15 +363,15 @@
       </div>
       <div style="flex:none;display:flex;gap:var(--px-9);padding:var(--px-13) var(--px-18);border-top:var(--px-1) solid var(--border);background:var(--panel)">
         {#if step === 1}
-          <span onclick={goMapping} onkeydown={(e) => e.key === 'Enter' && goMapping()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:{targetTable ? 'var(--primary)' : 'var(--panel)'};color:{targetTable ? 'var(--hex-fff)' : 'var(--muted)'};border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Next</span>
+          <span onclick={goMapping} onkeydown={(e) => e.key === 'Enter' && goMapping()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:{targetTable ? 'var(--primary-solid)' : 'var(--panel)'};color:{targetTable ? 'var(--hex-fff)' : 'var(--muted)'};border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Next</span>
         {:else if step === 2}
           <span onclick={() => (step = 1)} onkeydown={(e) => e.key === 'Enter' && (step = 1)} role="button" tabindex="0" style="font-size:var(--px-12_5);background:var(--surface);border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer">Back</span>
-          <span onclick={() => (step = 3)} onkeydown={(e) => e.key === 'Enter' && (step = 3)} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Next</span>
+          <span onclick={() => (step = 3)} onkeydown={(e) => e.key === 'Enter' && (step = 3)} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Next</span>
         {:else if step === 3 && result === null}
           <span onclick={() => !running && (step = 2)} onkeydown={(e) => e.key === 'Enter' && !running && (step = 2)} role="button" tabindex="0" style="font-size:var(--px-12_5);background:var(--surface);border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:{running ? 'not-allowed' : 'pointer'};opacity:{running ? 0.5 : 1}">Back</span>
-          <span onclick={() => !running && doImport()} onkeydown={(e) => e.key === 'Enter' && !running && doImport()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{running ? 'not-allowed' : 'pointer'};opacity:{running ? 0.6 : 1};font-weight:600">{running ? `Importing… ${pct}%` : `Import ${rows.length} rows`}</span>
+          <span onclick={() => !running && doImport()} onkeydown={(e) => e.key === 'Enter' && !running && doImport()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{running ? 'not-allowed' : 'pointer'};opacity:{running ? 0.6 : 1};font-weight:600">{running ? `Importing… ${pct}%` : `Import ${rows.length} rows`}</span>
         {:else}
-          <span onclick={() => importWizard.close()} onkeydown={(e) => e.key === 'Enter' && importWizard.close()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Done</span>
+          <span onclick={() => importWizard.close()} onkeydown={(e) => e.key === 'Enter' && importWizard.close()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:pointer;font-weight:600">Done</span>
         {/if}
       </div>
     </div>

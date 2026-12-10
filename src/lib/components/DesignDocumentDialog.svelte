@@ -182,7 +182,7 @@
 
       <div style="flex:none;display:flex;gap:var(--px-9);padding:var(--px-14) var(--px-18);border-top:var(--px-1) solid var(--border);background:var(--panel)">
         <span onclick={() => !busy && designDocWizard.close()} onkeydown={(e) => e.key === 'Enter' && !busy && designDocWizard.close()} role="button" tabindex="0" style="margin-left:auto;font-size:var(--px-12_5);background:var(--surface);border:var(--px-1) solid var(--border);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer">Cancel</span>
-        <span onclick={() => void apply()} onkeydown={(e) => e.key === 'Enter' && void apply()} role="button" tabindex="0" style="font-size:var(--px-12_5);font-weight:600;background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{commands.length && !busy ? 'pointer' : 'not-allowed'};opacity:{commands.length && !busy ? 1 : 0.5}">{busy ? 'Applying…' : 'Apply'}</span>
+        <span onclick={() => void apply()} onkeydown={(e) => e.key === 'Enter' && void apply()} role="button" tabindex="0" style="font-size:var(--px-12_5);font-weight:600;background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-18);cursor:{commands.length && !busy ? 'pointer' : 'not-allowed'};opacity:{commands.length && !busy ? 1 : 0.5}">{busy ? 'Applying…' : 'Apply'}</span>
       </div>
     </div>
   </div>

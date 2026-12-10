@@ -94,7 +94,7 @@
           onkeydown={(e) => e.key === 'Enter' && saveOnly()}
           role="button"
           tabindex="0"
-          style="font-size:var(--px-12_5);background:var(--primary);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer;font-weight:600"
+          style="font-size:var(--px-12_5);background:var(--primary-solid);color:var(--hex-fff);border-radius:var(--px-8);padding:var(--px-8) var(--px-16);cursor:pointer;font-weight:600"
         >Save only</span>
       </div>
     </div>
