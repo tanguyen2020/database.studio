@@ -42,10 +42,21 @@ describe('mysql/mariadb user builders', () => {
     expect(createUser('mariadb', { user: 'svc', host: 'localhost', plugin: 'unix_socket' })).toBe(
       `CREATE USER 'svc'@'localhost' IDENTIFIED VIA unix_socket`,
     )
-    // mariadb ignores WITH <plugin> (uses IDENTIFIED BY)
+    // mariadb: ed25519 needs VIA … USING PASSWORD(); the native plugin is IDENTIFIED BY
     expect(createUser('mariadb', { user: 'a', host: '%', password: 'pw', plugin: 'ed25519' })).toBe(
+      `CREATE USER 'a'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('pw')`,
+    )
+    expect(createUser('mariadb', { user: 'a', host: '%', password: 'pw', plugin: 'mysql_native_password' })).toBe(
       `CREATE USER 'a'@'%' IDENTIFIED BY 'pw'`,
     )
+    expect(alterPassword('a', '%', 'new', 'ed25519')).toBe(`ALTER USER 'a'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('new')`)
+  })
+
+  it('a MariaDB role has no host', () => {
+    expect(acct('reader', null)).toBe(`'reader'`)
+    expect(dropUser('reader', null)).toBe(`DROP ROLE 'reader'`)
+    expect(grantColumn('d1', 'SELECT', 'reader', null)).toBe("GRANT SELECT ON `d1`.* TO 'reader'")
+    expect(revokeColumn('d1', 'SELECT', 'reader', null)).toBe("REVOKE SELECT ON `d1`.* FROM 'reader'")
   })
 
   it('alter password / lock / rename / drop', () => {

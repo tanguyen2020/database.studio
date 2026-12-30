@@ -123,7 +123,7 @@
         </label>
         {#if mode === 'user'}
           <label class="um-field">Authentication
-            <select bind:value={auth} class="um-select mono" style="margin-left:var(--px-8)">{#each AUTHS as a (a)}<option value={a}>{a}</option>{/each}</select>
+            <select bind:value={auth} class="um-select mono">{#each AUTHS as a (a)}<option value={a}>{a}</option>{/each}</select>
           </label>
           {#if auth === 'plaintext_password'}<div class="um-callout warn" style="margin:0"><Icon name="warning" size={14} /><span>plaintext_password stores the password unhashed on the server.</span></div>{/if}
           {#if auth === 'no_password'}<div class="um-callout warn" style="margin:0"><Icon name="warning" size={14} /><span>no_password allows login without a password.</span></div>{/if}

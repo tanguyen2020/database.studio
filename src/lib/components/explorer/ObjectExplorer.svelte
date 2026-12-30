@@ -277,6 +277,8 @@
   })
   let secRows = $state<Record<string, SecItem[]>>({})
   let secLoading = $state<Set<string>>(new Set())
+  // why a folder could not be read — an error must not look like an empty list
+  let secErrors = $state<Record<string, string>>({})
   const boolTrue = (v: unknown) => v === true || v === 1 || v === '1' || v === 'Y' || v === 't' || v === 'true'
   async function loadSec(f: SecFolder) {
     const cid = selected?.id
@@ -292,8 +294,10 @@
       } else {
         rows = (await ipc.usersView(cid, f.source)).rows
       }
+      secErrors = { ...secErrors, [f.key]: '' }
       secRows = { ...secRows, [f.key]: rows.map((x) => secItemOf(f, x)) }
-    } catch {
+    } catch (e) {
+      secErrors = { ...secErrors, [f.key]: String(e) }
       secRows = { ...secRows, [f.key]: [] }
     } finally {
       secLoading = new Set([...secLoading].filter((k) => k !== f.key))
@@ -319,7 +323,7 @@
     if (selected?.system === 'postgres')
       return { name: String(x.name), badge: boolTrue(x.rolsuper) ? 'SUPER' : undefined, group: x.rolcanlogin === false }
     if (selected?.system === 'mysql' || selected?.system === 'mariadb')
-      return { name: `${x.user}@${x.host}`, badge: boolTrue(x.account_locked) ? 'locked' : boolTrue(x.is_role) ? 'role' : undefined, group: boolTrue(x.is_role) }
+      return { name: boolTrue(x.is_role) ? String(x.user) : `${x.user}@${x.host}`, badge: boolTrue(x.account_locked) ? 'locked' : boolTrue(x.is_role) ? 'role' : undefined, group: boolTrue(x.is_role) }
     if (selected?.system === 'mssql')
       return { name: String(x.name), badge: boolTrue(x.is_disabled) ? 'disabled' : undefined }
     if (selected?.system === 'clickhouse')
@@ -361,7 +365,7 @@
           if (sys === 'postgres') sql = pgDropRole(it.name)
           else if (sys === 'mysql' || sys === 'mariadb') {
             const at = it.name.lastIndexOf('@')
-            sql = at >= 0 ? myDropUser(it.name.slice(0, at), it.name.slice(at + 1)) : myDropUser(it.name, '%')
+            sql = at >= 0 && !it.group ? myDropUser(it.name.slice(0, at), it.name.slice(at + 1)) : myDropUser(it.name, it.group ? null : '%')
           } else if (sys === 'mssql') sql = msDropLogin(it.name)
           else if (sys === 'clickhouse') sql = f.key.endsWith(':roles') ? chDropRole(it.name) : chDropUser(it.name)
           else if (sys === 'oracle') sql = oraDropUser(it.name, true)
@@ -2042,10 +2046,12 @@
             <ContextMenu.Item onclick={() => void loadSec(f)}>Refresh</ContextMenu.Item>
           </ContextMenu.Content>
         {/snippet}
-        {@render row({ key: f.key, depth: 0, glyph: '🔐', color: C.folder, name: f.label, meta: secRows[f.key] ? String(secRows[f.key].length) : '', head: true, expandable: true, onClick: () => toggleSec(f) }, secFolderMenu)}
+        {@render row({ key: f.key, depth: 0, glyph: '🔐', color: C.folder, name: f.label, meta: secRows[f.key] && !secErrors[f.key] ? String(secRows[f.key].length) : '', head: true, expandable: true, onClick: () => toggleSec(f) }, secFolderMenu)}
         {#if expanded.has(f.key)}
           {#if !secRows[f.key]}
             {@render row({ key: `${f.key}:loading`, depth: 1, glyph: '', color: C.col, name: 'Loading…' })}
+          {:else if secErrors[f.key]}
+            {@render row({ key: `${f.key}:error`, depth: 1, glyph: '', color: C.col, name: 'Could not read the list', tooltip: secErrors[f.key], meta: 'unavailable', metaTitle: secErrors[f.key] })}
           {:else if secRows[f.key].length === 0}
             {@render row({ key: `${f.key}:empty`, depth: 1, glyph: '', color: C.col, name: '(none)' })}
           {:else}

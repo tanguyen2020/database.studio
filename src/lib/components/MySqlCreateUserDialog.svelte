@@ -50,6 +50,8 @@
         ipc
           .usersView(cid, 'users')
           .then((r) => {
+            // only MariaDB reports is_role — a MySQL profile may point at MariaDB
+            if (r.rows.some((x) => 'is_role' in x)) myUserWizard.system = 'mariadb'
             const rows = myUserWizard.system === 'mariadb' ? r.rows.filter((x) => x.is_role === 'Y' || x.is_role === true || x.is_role === 1) : r.rows
             allRoles = [...new Set(rows.map((x) => String(x.user)))]
           })
@@ -90,7 +92,7 @@
   )
   const previewSql = $derived.by(() => {
     if (!sql) return sql
-    const base = showPw || !password ? sql : sql.replace(`BY ${ql(password)}`, "BY '••••••'")
+    const base = showPw || !password ? sql : sql.replace(`BY ${ql(password)}`, "BY '••••••'").replace(`PASSWORD(${ql(password)})`, "PASSWORD('••••••')")
     return roleStmts.length ? [base, ...roleStmts].join(';\n') : base
   })
 
@@ -144,18 +146,18 @@
         <span onclick={() => !busy && myUserWizard.close()} onkeydown={(e) => e.key === 'Enter' && !busy && myUserWizard.close()} role="button" tabindex="0" class="um-dlg-x" aria-label="Close" title="Close"><Icon name="close" size={16} /></span>
       </div>
       <div class="um-dlg-body">
-        <div style="display:flex;gap:var(--px-10)">
-          <label class="um-field" style="flex:1">User Name
+        <div class="um-row2">
+          <label class="um-field"><span>User Name <span style="color:var(--error)">*</span></span>
             <input bind:value={user} class="um-input mono" style="width:100%" />
           </label>
-          <label class="um-field" style="flex:1">Host <span style="color:var(--error)">*</span>
+          <label class="um-field"><span>Host <span style="color:var(--error)">*</span></span>
             <input bind:value={host} list="myhost-list" class="um-input mono" style="width:100%" />
             <datalist id="myhost-list"><option value="%"></option><option value="localhost"></option><option value="10.0.0.%"></option></datalist>
           </label>
         </div>
         <div style="font-size:var(--px-10_5);color:var(--muted)">An account is a (user, host) pair — the same user on a different host is a different account. Use % for any host.</div>
         <label class="um-field">Authentication plugin
-          <select bind:value={plugin} class="um-select mono" style="margin-left:var(--px-8)">{#each plugins as p (p)}<option value={p}>{p || '(default)'}</option>{/each}</select>
+          <select bind:value={plugin} class="um-select mono">{#each plugins as p (p)}<option value={p}>{p || '(default)'}</option>{/each}</select>
         </label>
         {#if !noPassword}
           <div style="display:flex;gap:var(--px-6);align-items:flex-end">

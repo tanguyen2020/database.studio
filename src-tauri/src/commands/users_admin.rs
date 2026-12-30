@@ -121,7 +121,7 @@ pub fn users_query(system: &str, view: &str, arg: Option<&str>) -> Option<String
 
         // ---- MySQL (U2) -------------------------------------------------
         ("mysql", "users") => {
-            "SELECT user, host, plugin, account_locked, password_expired, \
+            "SELECT user AS user, host AS host, plugin, account_locked, password_expired, \
                     CAST(password_last_changed AS CHAR) AS password_last_changed \
              FROM mysql.user ORDER BY user, host"
         }
@@ -144,17 +144,29 @@ pub fn users_query(system: &str, view: &str, arg: Option<&str>) -> Option<String
                     TO_HOST AS member_host, WITH_ADMIN_OPTION AS with_admin_option \
              FROM mysql.role_edges ORDER BY 1, 3"
         }
-        ("mysql", "default_roles") | ("mariadb", "default_roles") => {
+        ("mysql", "default_roles") => {
             "SELECT USER AS member_user, HOST AS member_host, DEFAULT_ROLE_USER, DEFAULT_ROLE_HOST \
              FROM mysql.default_roles ORDER BY 1"
         }
 
         // ---- MariaDB (U2) — has a real is_role flag + roles_mapping ------
         ("mariadb", "users") => {
-            "SELECT user, host, plugin, account_locked, password_expired, is_role \
-             FROM mysql.user ORDER BY user, host"
+            // `mysql.user` is a view (10.4+) that has no `account_locked` and names its
+            // columns `User`/`Host` — hence the aliases. The lock state only exists in
+            // the JSON of `mysql.global_priv`.
+            "SELECT u.User AS user, u.Host AS host, u.plugin AS plugin, \
+                    IF(JSON_VALUE(g.Priv, '$.account_locked') IN ('1','true'), 'Y', 'N') AS account_locked, \
+                    u.password_expired AS password_expired, u.is_role AS is_role \
+             FROM mysql.user u LEFT JOIN mysql.global_priv g ON g.User = u.User AND g.Host = u.Host \
+             ORDER BY u.User, u.Host"
         }
-        ("mariadb", "roles_mapping") => {
+        ("mariadb", "default_roles") => {
+            "SELECT User AS member_user, Host AS member_host, default_role AS DEFAULT_ROLE_USER, \
+                    '' AS DEFAULT_ROLE_HOST \
+             FROM mysql.user WHERE default_role <> '' ORDER BY 1"
+        }
+        // also asked for by a MySQL profile that turns out to talk to MariaDB
+        ("mysql", "roles_mapping") | ("mariadb", "roles_mapping") => {
             "SELECT Host AS member_host, User AS member_user, Role AS role, Admin_option AS admin_option \
              FROM mysql.roles_mapping ORDER BY Role, User"
         }
@@ -295,6 +307,21 @@ pub fn users_query(system: &str, view: &str, arg: Option<&str>) -> Option<String
     Some(sql.to_string())
 }
 
+/// Other ways to read the same view, tried in order when `users_query` fails:
+/// a MariaDB server older than 10.4 (no `global_priv`) or an account that may not
+/// read it (lock state unknown → NULL), and a MySQL profile pointed at MariaDB.
+pub fn users_query_fallbacks(system: &str, view: &str) -> Vec<String> {
+    let basic = "SELECT User AS user, Host AS host, plugin AS plugin, NULL AS account_locked, \
+                        password_expired AS password_expired, is_role AS is_role \
+                 FROM mysql.user ORDER BY User, Host"
+        .to_string();
+    match (system, view) {
+        ("mariadb", "users") => vec![basic],
+        ("mysql", "users") => users_query("mariadb", "users", None).into_iter().chain([basic]).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Optional `WHERE grantee = '<ARG>'` clause for Oracle per-principal views.
 /// The name is uppercased (Oracle stores grantees uppercase) and single-quotes
 /// are doubled — arg is a principal name from our own escaper, never free SQL.
@@ -312,26 +339,47 @@ pub async fn users_view(
     view: String,
     arg: Option<String>,
 ) -> Result<QueryResultSet, AppError> {
+    users_view_for(&state, &conn_id, &view, arg.as_deref()).await
+}
+
+/// The body of `users_view`, callable without a Tauri runtime (integration tests).
+pub async fn users_view_for(
+    state: &AppState,
+    conn_id: &str,
+    view: &str,
+    arg: Option<&str>,
+) -> Result<QueryResultSet, AppError> {
     let system = state
         .registry
-        .system_of(&conn_id)
+        .system_of(conn_id)
         .or_else(|| {
             state
                 .storage
-                .get_connection(&conn_id)
+                .get_connection(conn_id)
                 .ok()
                 .map(|p| p.system.as_str().to_string())
         })
         .unwrap_or_default();
 
-    let sql = users_query(&system, &view, arg.as_deref()).ok_or_else(|| {
+    let sql = users_query(&system, view, arg).ok_or_else(|| {
         AppError::Driver(format!("User view '{view}' is not supported for {system}"))
     })?;
-    let outcome = state
-        .registry
-        .exec_statement(&conn_id, sql)
-        .await?
-        .map_err(|e| AppError::Driver(e.message))?;
+    let mut result = state.registry.exec_statement(conn_id, sql).await?;
+    if result.is_err() {
+        for alt in users_query_fallbacks(&system, view) {
+            match state.registry.exec_statement(conn_id, alt).await? {
+                Ok(out) => {
+                    result = Ok(out);
+                    break;
+                }
+                // "denied" says what to fix; a missing column/table of another
+                // server version does not
+                Err(e) if e.message.contains("denied") => result = Err(e),
+                Err(_) => {}
+            }
+        }
+    }
+    let outcome = result.map_err(|e| AppError::Driver(e.message))?;
     match outcome {
         StatementOutcome::Rows { result } => Ok(result),
         _ => Ok(QueryResultSet {
@@ -408,6 +456,15 @@ mod tests {
         // MariaDB users view (has is_role)
         let ma = users_query("mariadb", "users", None).unwrap();
         assert!(ma.contains("mysql.user") && ma.contains("is_role"));
+        // mysql.user has no account_locked on MariaDB: it comes from global_priv,
+        // and User/Host are aliased to the lower-case names the UI reads
+        assert!(ma.contains("global_priv") && !ma.contains("u.account_locked"));
+        assert!(ma.contains("AS user") && ma.contains("AS host"));
+        assert!(!users_query("mariadb", "default_roles", None).unwrap().contains("mysql.default_roles"));
+        assert_eq!(users_query_fallbacks("mariadb", "users").len(), 1);
+        assert_eq!(users_query_fallbacks("mysql", "users").len(), 2);
+        assert!(users_query_fallbacks("mysql", "schema_privs").is_empty());
+        assert!(users_query_fallbacks("postgres", "users").is_empty());
         // shared grant catalogs
         assert!(users_query("mysql", "schema_privs", None).unwrap().contains("SCHEMA_PRIVILEGES"));
         assert!(users_query("mariadb", "table_privs", None).unwrap().contains("TABLE_PRIVILEGES"));
@@ -415,7 +472,6 @@ mod tests {
         // role catalogs differ
         assert!(users_query("mysql", "role_edges", None).unwrap().contains("mysql.role_edges"));
         assert!(users_query("mariadb", "roles_mapping", None).unwrap().contains("mysql.roles_mapping"));
-        assert!(users_query("mysql", "roles_mapping", None).is_none());
         // SHOW GRANTS uses arg
         assert_eq!(
             users_query("mysql", "grants_for", Some("'app'@'%'")).unwrap(),

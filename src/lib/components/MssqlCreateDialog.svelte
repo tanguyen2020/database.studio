@@ -241,7 +241,7 @@
           <label class="um-checkline"><input class="um-check" type="checkbox" bind:checked={withoutLogin} /> Without login (contained)</label>
           {#if !withoutLogin}
             <label class="um-field">For login
-              <select bind:value={loginForUser} class="um-select mono" style="margin-left:var(--px-8)">
+              <select bind:value={loginForUser} class="um-select mono">
                 {#each mssqlUserWizard.logins as l (l)}<option value={l}>{l}</option>{/each}
               </select>
             </label>

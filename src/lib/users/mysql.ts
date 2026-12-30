@@ -18,8 +18,13 @@ export function ql(s: string): string {
   return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`
 }
 
-/** Account literal 'user'@'host'. */
-export function acct(user: string, host: string): string {
+/** The host part of a principal. `null` = a MariaDB role: it has no host, and the
+ *  server rejects the 'role'@'' form in GRANT / REVOKE / SHOW GRANTS. */
+export type Host = string | null
+
+/** Account literal 'user'@'host' (a role: just 'role'). */
+export function acct(user: string, host: Host): string {
+  if (host === null) return ql(user)
   return `${ql(user)}@${ql(host)}`
 }
 
@@ -45,6 +50,8 @@ export function createUser(system: string, o: CreateUserOptions): string {
     auth = 'IDENTIFIED VIA unix_socket'
   } else if (o.plugin && !isMaria(system)) {
     auth = o.password ? `IDENTIFIED WITH ${o.plugin} BY ${ql(o.password)}` : `IDENTIFIED WITH ${o.plugin}`
+  } else if (o.plugin === 'ed25519') {
+    auth = o.password ? `IDENTIFIED VIA ed25519 USING PASSWORD(${ql(o.password)})` : 'IDENTIFIED VIA ed25519'
   } else {
     auth = o.password ? `IDENTIFIED BY ${ql(o.password)}` : ''
   }
@@ -58,15 +65,17 @@ export function createUser(system: string, o: CreateUserOptions): string {
   return parts.join(' ')
 }
 
-export function alterPassword(user: string, host: string, password: string): string {
+export function alterPassword(user: string, host: Host, password: string, plugin?: string | null): string {
+  // a plain IDENTIFIED BY would move an ed25519 account to mysql_native_password
+  if (plugin === 'ed25519') return `ALTER USER ${acct(user, host)} IDENTIFIED VIA ed25519 USING PASSWORD(${ql(password)})`
   return `ALTER USER ${acct(user, host)} IDENTIFIED BY ${ql(password)}`
 }
 
-export function lockAccount(user: string, host: string, locked: boolean): string {
+export function lockAccount(user: string, host: Host, locked: boolean): string {
   return `ALTER USER ${acct(user, host)} ACCOUNT ${locked ? 'LOCK' : 'UNLOCK'}`
 }
 
-export function expirePassword(user: string, host: string): string {
+export function expirePassword(user: string, host: Host): string {
   return `ALTER USER ${acct(user, host)} PASSWORD EXPIRE`
 }
 
@@ -74,8 +83,8 @@ export function renameUser(fromU: string, fromH: string, toU: string, toH: strin
   return `RENAME USER ${acct(fromU, fromH)} TO ${acct(toU, toH)}`
 }
 
-export function dropUser(user: string, host: string): string {
-  return `DROP USER ${acct(user, host)}`
+export function dropUser(user: string, host: Host): string {
+  return `DROP ${host === null ? 'ROLE' : 'USER'} ${acct(user, host)}`
 }
 
 // ---- Grants ----------------------------------------------------------------
@@ -93,22 +102,22 @@ function levelSql(l: GrantLevel): string {
   }
 }
 
-export function grant(privs: string[] | 'ALL', level: GrantLevel, user: string, host: string, grantOption = false): string {
+export function grant(privs: string[] | 'ALL', level: GrantLevel, user: string, host: Host, grantOption = false): string {
   const p = privs === 'ALL' ? 'ALL PRIVILEGES' : privs.join(', ')
   return `GRANT ${p} ON ${levelSql(level)} TO ${acct(user, host)}${grantOption ? ' WITH GRANT OPTION' : ''}`
 }
 
-export function grantColumns(privWithCols: { priv: string; cols: string[] }[], db: string, table: string, user: string, host: string): string {
+export function grantColumns(privWithCols: { priv: string; cols: string[] }[], db: string, table: string, user: string, host: Host): string {
   const p = privWithCols.map((x) => `${x.priv} (${x.cols.map(qi).join(', ')})`).join(', ')
   return `GRANT ${p} ON ${qi(db)}.${qi(table)} TO ${acct(user, host)}`
 }
 
-export function revoke(privs: string[] | 'ALL', level: GrantLevel, user: string, host: string): string {
+export function revoke(privs: string[] | 'ALL', level: GrantLevel, user: string, host: Host): string {
   const p = privs === 'ALL' ? 'ALL PRIVILEGES' : privs.join(', ')
   return `REVOKE ${p} ON ${levelSql(level)} FROM ${acct(user, host)}`
 }
 
-export function revokeAll(user: string, host: string): string {
+export function revokeAll(user: string, host: Host): string {
   return `REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${acct(user, host)}`
 }
 
@@ -137,10 +146,10 @@ export const MYSQL_GRID_COLUMNS: { key: string; label: string; tip: string }[] =
 function colLevel(db: string | null): GrantLevel {
   return db == null ? { kind: 'global' } : { kind: 'schema', db }
 }
-export function grantColumn(db: string | null, priv: string, user: string, host: string): string {
+export function grantColumn(db: string | null, priv: string, user: string, host: Host): string {
   return grant([priv], colLevel(db), user, host)
 }
-export function revokeColumn(db: string | null, priv: string, user: string, host: string): string {
+export function revokeColumn(db: string | null, priv: string, user: string, host: Host): string {
   return revoke([priv], colLevel(db), user, host)
 }
 
@@ -165,13 +174,13 @@ export function parseGrantLevel(scope: string): GrantLevel {
   if (i < 0) return { kind: 'schema', db: scope }
   return { kind: 'table', db: scope.slice(0, i), table: scope.slice(i + 1) }
 }
-export function accessStatement(action: 'grant' | 'revoke', level: string, scope: string, user: string, host: string): string {
+export function accessStatement(action: 'grant' | 'revoke', level: string, scope: string, user: string, host: Host): string {
   const privs = MY_LEVEL_PRIVS[level] ?? ['SELECT']
   const l = parseGrantLevel(scope)
   return action === 'revoke' ? revoke(privs, l, user, host) : grant(privs, l, user, host)
 }
 
-export function dbPreset(kind: PresetKind, db: string | null, user: string, host: string): string {
+export function dbPreset(kind: PresetKind, db: string | null, user: string, host: Host): string {
   const level: GrantLevel = db == null ? { kind: 'global' } : { kind: 'schema', db }
   switch (kind) {
     case 'read-only':
@@ -197,17 +206,17 @@ export function dropRole(role: string, host?: string): string {
   return host ? `DROP ROLE ${acct(role, host)}` : `DROP ROLE ${ql(role)}`
 }
 
-export function grantRole(role: string, user: string, host: string, admin = false): string {
+export function grantRole(role: string, user: string, host: Host, admin = false): string {
   return `GRANT ${ql(role)} TO ${acct(user, host)}${admin ? ' WITH ADMIN OPTION' : ''}`
 }
 
-export function revokeRole(role: string, user: string, host: string): string {
+export function revokeRole(role: string, user: string, host: Host): string {
   return `REVOKE ${ql(role)} FROM ${acct(user, host)}`
 }
 
 /** Default role. MySQL: `SET DEFAULT ROLE {ALL|<r>|NONE} TO 'u'@'h'`.
  *  MariaDB: `SET DEFAULT ROLE {<r>|NONE} FOR 'u'@'h'` (keyword FOR, no ALL). */
-export function setDefaultRole(system: string, role: 'ALL' | 'NONE' | string, user: string, host: string): string {
+export function setDefaultRole(system: string, role: 'ALL' | 'NONE' | string, user: string, host: Host): string {
   const target = role === 'ALL' || role === 'NONE' ? role : ql(role)
   if (isMaria(system)) {
     // MariaDB has no ALL form; ALL falls back to NONE-less behaviour is not valid,

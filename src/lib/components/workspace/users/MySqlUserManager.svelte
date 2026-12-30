@@ -44,7 +44,10 @@
     tab: TabState
   }
   let { tab }: Props = $props()
-  const system = $derived(tab.systemType === 'mariadb' ? 'mariadb' : 'mysql')
+  // A MySQL profile may point at a MariaDB server: only MariaDB reports is_role,
+  // and the SQL below has to match the server, not the profile.
+  let serverIsMaria = $state(false)
+  const system = $derived(serverIsMaria || tab.systemType === 'mariadb' ? 'mariadb' : 'mysql')
   const cid = $derived(tab.connectionId)
 
   type Row = Record<string, unknown>
@@ -70,9 +73,12 @@
   let pending = $state<string[]>([])
   let executing = $state(false)
 
-  const keyOf = (r: Row) => `${r.user}@${r.host}`
   const boolY = (v: unknown) => v === true || v === 1 || v === '1' || v === 'Y' || v === 't'
-  const isRole = (r: Row) => system === 'mariadb' && boolY(r.is_role)
+  const isRole = (r: Row) => boolY(r.is_role)
+  // a MariaDB role has no host: it is shown and addressed by its bare name
+  const hostOf = (r: Row): string | null => (isRole(r) ? null : String(r.host))
+  const nameOf = (user: string, host: string | null) => (host === null ? user : `${user}@${host}`)
+  const keyOf = (r: Row) => nameOf(String(r.user), hostOf(r))
   // where an account may connect from, in words
   const hostLabel = (h: string) => (h === '%' ? 'Any host' : h === 'localhost' || h === '127.0.0.1' || h === '::1' ? 'This server only' : h.includes('%') ? `Hosts matching ${h}` : `From ${h}`)
   let listFilter = $state('')
@@ -83,9 +89,10 @@
     loading = true
     error = null
     try {
+      const u = await ipc.usersView(cid, 'users')
+      serverIsMaria = u.rows.some((r) => 'is_role' in r)
       const roleView = system === 'mariadb' ? 'roles_mapping' : 'role_edges'
-      const [u, sp, tp, gp, rr, sc] = await Promise.all([
-        ipc.usersView(cid, 'users'),
+      const [sp, tp, gp, rr, sc] = await Promise.all([
         ipc.usersView(cid, 'schema_privs').catch(() => ({ rows: [] as Row[] })),
         ipc.usersView(cid, 'table_privs').catch(() => ({ rows: [] as Row[] })),
         ipc.usersView(cid, 'global_privs').catch(() => ({ rows: [] as Row[] })),
@@ -141,27 +148,31 @@
 
   const selectedAcct = $derived(accounts.find((a) => keyOf(a) === selectedKey))
   const selUser = $derived(selectedAcct ? String(selectedAcct.user) : '')
-  const selHost = $derived(selectedAcct ? String(selectedAcct.host) : '')
+  const selHost = $derived(selectedAcct ? hostOf(selectedAcct) : '')
   const selLit = $derived(selectedAcct ? acct(selUser, selHost) : '')
+  // how information_schema spells the same principal (a role is 'name'@'')
+  const selGrantee = $derived(selectedAcct ? acct(selUser, selHost ?? '') : '')
 
   // ---- Privilege grid §1.8.2 (full columns, clickable, inherited) -----------
   type CellState = 'none' | 'direct' | 'partial' | 'inherited' | 'deny'
 
   // role accounts the user is a member of (mysql: role_edges; mariadb: roles_mapping).
   function rolesOf(): string[] {
-    if (system === 'mariadb') return roleRows.filter((r) => String(r.member_user) === selUser).map((r) => acct(String(r.role), '%'))
+    if (system === 'mariadb') return grantedRoles.map((r) => acct(r, ''))
     return roleRows
       .filter((r) => String(r.member_user) === selUser && String(r.member_host) === selHost)
       .map((r) => acct(String(r.role_user), String(r.role_host)))
   }
   function directOf(grantee: string, db: string | null, priv: string): 'none' | 'direct' | 'partial' {
-    if (db == null) return globalPrivs.some((g) => String(g.grantee) === grantee && String(g.privilege_type) === priv) ? 'direct' : 'none'
+    // MariaDB 10.5+ accepts REPLICATION CLIENT but reports it as BINLOG MONITOR
+    const same = (p: string) => p === priv || (priv === 'REPLICATION CLIENT' && p === 'BINLOG MONITOR')
+    if (db == null) return globalPrivs.some((g) => String(g.grantee) === grantee && same(String(g.privilege_type))) ? 'direct' : 'none'
     if (schemaPrivs.some((g) => String(g.grantee) === grantee && String(g.table_schema) === db && String(g.privilege_type) === priv)) return 'direct'
     if (tablePrivs.some((g) => String(g.grantee) === grantee && String(g.table_schema) === db && String(g.privilege_type) === priv)) return 'partial'
     return 'none'
   }
   function cellState(db: string | null, priv: string): CellState {
-    const d = directOf(selLit, db, priv)
+    const d = directOf(selGrantee, db, priv)
     if (d !== 'none') return d
     if (rolesOf().some((r) => directOf(r, db, priv) !== 'none')) return 'inherited'
     return 'none'
@@ -178,7 +189,7 @@
   // MySQL/MariaDB store all grants centrally (mysql.*), so no per-database
   // connection is needed: global (*.*) + per-database (db.*) + a table summary,
   // including privileges inherited through granted roles.
-  const accessPrincipals = $derived([selLit, ...rolesOf()])
+  const accessPrincipals = $derived([selGrantee, ...rolesOf()])
   type MyDbAccess = { db: string; schemaPrivs: string[]; tablePrivs: { priv: string; n: number }[]; inherited: boolean }
   const globalAccess = $derived.by<{ privs: string[]; inherited: boolean }>(() => {
     const privs: string[] = []
@@ -188,7 +199,7 @@
       if (!accessPrincipals.includes(grantee)) continue
       const p = String(g.privilege_type)
       if (!privs.includes(p)) privs.push(p)
-      if (grantee !== selLit) inherited = true
+      if (grantee !== selGrantee) inherited = true
     }
     return { privs, inherited }
   })
@@ -205,7 +216,7 @@
       const e = ensure(String(g.table_schema))
       const p = String(g.privilege_type)
       if (!e.schemaPrivs.includes(p)) e.schemaPrivs.push(p)
-      if (grantee !== selLit) e.inherited = true
+      if (grantee !== selGrantee) e.inherited = true
     }
     const tblCount = new Map<string, Map<string, number>>()
     for (const g of tablePrivs) {
@@ -214,7 +225,7 @@
       const db = String(g.table_schema)
       const p = String(g.privilege_type)
       ensure(db)
-      if (grantee !== selLit) ensure(db).inherited = true
+      if (grantee !== selGrantee) ensure(db).inherited = true
       if (!tblCount.has(db)) tblCount.set(db, new Map())
       const m = tblCount.get(db)!
       m.set(p, (m.get(p) ?? 0) + 1)
@@ -249,7 +260,7 @@
     const h = selHost
     grantWizard.show({
       title: 'Grant access',
-      role: `${u}@${h}`,
+      role: nameOf(u, h),
       // Database → Table: pick a database (or *), then the whole database (db.*)
       // or a specific table (db.table). MySQL/MariaDB have no DENY (Grant/Revoke).
       scopeLabel: 'Database / table',
@@ -289,7 +300,7 @@
   let newPassword = $state('')
   function queuePassword() {
     if (!selectedAcct || !newPassword) return
-    pending = [...pending, alterPassword(selUser, selHost, newPassword)]
+    pending = [...pending, alterPassword(selUser, selHost, newPassword, String(selectedAcct.plugin ?? ''))]
     newPassword = ''
   }
   function queueLock(locked: boolean) {
@@ -299,7 +310,7 @@
 
   // Quick drop from the account list (context menu / row button) — confirm then
   // DROP USER immediately and reload.
-  let dropTarget = $state<{ user: string; host: string } | null>(null)
+  let dropTarget = $state<{ user: string; host: string | null } | null>(null)
   let dropping = $state(false)
   async function doDrop() {
     if (!cid || !dropTarget || dropping) return
@@ -310,7 +321,7 @@
         toasts.error(res.error?.message ?? 'error')
         return
       }
-      toasts.success(`Dropped ${dropTarget.user}@${dropTarget.host}`, system)
+      toasts.success(`Dropped ${nameOf(dropTarget.user, dropTarget.host)}`, system)
       dropTarget = null
       await load()
     } catch (e) {
@@ -331,7 +342,7 @@
   let grantAdmin = $state(false)
   const grantedRoles = $derived(
     system === 'mariadb'
-      ? roleRows.filter((r) => String(r.member_user) === selUser).map((r) => String(r.role))
+      ? roleRows.filter((r) => String(r.member_user) === selUser && String(r.member_host) === (selHost ?? '')).map((r) => String(r.role))
       : roleRows.filter((r) => String(r.member_user) === selUser && String(r.member_host) === selHost).map((r) => String(r.role_user)),
   )
   // role candidates: MariaDB roles = accounts with is_role; MySQL = any account
@@ -358,15 +369,20 @@
     if (!cid || !pending.length || executing) return
     executing = true
     try {
-      for (const sql of pending) {
-        const res = await ipc.execStatement(cid, sql, 0)
+      // stop at the first failure and keep it (and what follows) pending
+      const queue = [...pending]
+      let failed: string | null = null
+      while (queue.length) {
+        const res = await ipc.execStatement(cid, queue[0], 0)
         if (!res.ok) {
-          toasts.error(res.error?.message ?? 'error')
+          failed = res.error?.message ?? 'error'
           break
         }
+        queue.shift()
       }
-      toasts.success('Applied', system)
-      pending = []
+      if (failed) toasts.error(failed)
+      else toasts.success('Applied', system)
+      pending = queue
       await load()
     } catch (e) {
       toasts.error(String(e))
@@ -410,16 +426,16 @@
                 <div class="um-row" onclick={() => (selectedKey = k)} onkeydown={(e) => e.key === 'Enter' && (selectedKey = k)} role="option" tabindex="0" aria-selected={sel}>
                   <Avatar name={String(a.user)} group={isRole(a)} size={28} />
                   <span class="um-row-text">
-                    <span class="um-row-name">{a.user}<span style="color:var(--muted);font-weight:400">@{a.host}</span></span>
+                    <span class="um-row-name">{a.user}{#if !isRole(a)}<span style="color:var(--muted);font-weight:400">@{a.host}</span>{/if}</span>
                     <span class="um-row-sub">{isRole(a) ? 'Role' : hostLabel(String(a.host))}</span>
                   </span>
                   {#if boolY(a.account_locked)}<span class="um-badge danger">Locked</span>{/if}
-                  <span class="um-row-act" onclick={(e) => { e.stopPropagation(); dropTarget = { user: String(a.user), host: String(a.host) } }} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); dropTarget = { user: String(a.user), host: String(a.host) } } }} role="button" tabindex="0" title="Drop account" aria-label="Drop account {a.user}@{a.host}"><Icon name="trash" size={13} /></span>
+                  <span class="um-row-act" onclick={(e) => { e.stopPropagation(); dropTarget = { user: String(a.user), host: hostOf(a) } }} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); dropTarget = { user: String(a.user), host: hostOf(a) } } }} role="button" tabindex="0" title={isRole(a) ? 'Drop role' : 'Drop account'} aria-label="Drop {isRole(a) ? 'role' : 'account'} {k}"><Icon name="trash" size={13} /></span>
                 </div>
               </ContextMenu.Trigger>
               <ContextMenu.Content>
                 <ContextMenu.Item onclick={() => (selectedKey = k)}>Select</ContextMenu.Item>
-                <ContextMenu.Item onclick={() => (dropTarget = { user: String(a.user), host: String(a.host) })}>Drop account…</ContextMenu.Item>
+                <ContextMenu.Item onclick={() => (dropTarget = { user: String(a.user), host: hostOf(a) })}>Drop {isRole(a) ? 'role' : 'account'}…</ContextMenu.Item>
               </ContextMenu.Content>
             </ContextMenu.Root>
           {/each}
@@ -431,9 +447,9 @@
     <div class="um-detail">
       {#if selectedAcct}
         <PrincipalHeader
-          name={`${selUser}@${selHost}`}
+          name={selectedKey}
           group={isRole(selectedAcct)}
-          subtitle={isRole(selectedAcct) ? 'Role — bundles privileges for other accounts' : `Database account · ${hostLabel(selHost)}`}
+          subtitle={isRole(selectedAcct) ? 'Role — bundles privileges for other accounts' : `Database account · ${hostLabel(selHost ?? '')}`}
           badges={[
             ...(boolY(selectedAcct.account_locked) ? [{ label: 'Locked', tone: 'danger' as const }] : []),
             ...(boolY(selectedAcct.password_expired) ? [{ label: 'Password expired', tone: 'warn' as const }] : []),
@@ -442,7 +458,7 @@
         >
           {#snippet actions()}
             <span class="eg-btn" onclick={openGrantWizard} onkeydown={(e) => e.key === 'Enter' && openGrantWizard()} role="button" tabindex="0"><Icon name="key" size={12} />Grant access…</span>
-            <span class="eg-btn um-ghost-danger" onclick={() => (dropTarget = { user: selUser, host: selHost })} onkeydown={(e) => e.key === 'Enter' && (dropTarget = { user: selUser, host: selHost })} role="button" tabindex="0"><Icon name="trash" size={12} />Drop account…</span>
+            <span class="eg-btn um-ghost-danger" onclick={() => (dropTarget = { user: selUser, host: selHost })} onkeydown={(e) => e.key === 'Enter' && (dropTarget = { user: selUser, host: selHost })} role="button" tabindex="0"><Icon name="trash" size={12} />Drop {isRole(selectedAcct) ? 'role' : 'account'}…</span>
           {/snippet}
         </PrincipalHeader>
         <div class="um-tabs" role="tablist">
@@ -454,14 +470,15 @@
           {#if detailTab === 'general'}
             <!-- Account details card -->
             <div class="um-card">
-              <div class="um-card-title">Account</div>
+              <div class="um-card-title">{isRole(selectedAcct) ? 'Role' : 'Account'}</div>
               <dl class="um-kv">
-                {#each [['User', selUser, true], ['Host', `${selHost} — ${hostLabel(selHost)}`, true], ['Authentication', selectedAcct.plugin, true], ['Status', boolY(selectedAcct.account_locked) ? 'Locked — cannot sign in' : 'Active', false], ['Password', boolY(selectedAcct.password_expired) ? 'Expired — must be changed at next sign-in' : 'Valid', false]] as [label, val, mono] (label)}
+                {#each isRole(selectedAcct) ? [['Role', selUser, true]] : [['User', selUser, true], ['Host', `${selHost} — ${hostLabel(selHost ?? '')}`, true], ['Authentication', selectedAcct.plugin, true], ['Status', boolY(selectedAcct.account_locked) ? 'Locked — cannot sign in' : selectedAcct.account_locked == null ? 'Unknown — the server does not report the lock state to this login' : 'Active', false], ['Password', boolY(selectedAcct.password_expired) ? 'Expired — must be changed at next sign-in' : 'Valid', false]] as [label, val, mono] (label)}
                   <dt>{label}</dt><dd class:mono>{val ?? '—'}</dd>
                 {/each}
               </dl>
             </div>
-            <!-- Password & lock card -->
+            <!-- Password & lock card (a role cannot sign in) -->
+            {#if !isRole(selectedAcct)}
             <div class="um-card">
               <div class="um-card-title">Password &amp; lock</div>
               <div style="display:flex;gap:var(--px-6);align-items:flex-end;margin-bottom:var(--px-10)">
@@ -478,12 +495,13 @@
                 {/if}
               </div>
             </div>
+            {/if}
           {:else if detailTab === 'admin'}
             <div class="um-card-desc">Global (administrative) privileges — granted ON *.* (whole server). Click to grant/revoke.</div>
             <div style="display:flex;flex-wrap:wrap;gap:var(--px-8) var(--px-14)">
               {#each GLOBAL_PRIVS as p (p)}
                 <label class="um-checkline">
-                  <input class="um-check" type="checkbox" checked={directOf(selLit, null, p) !== 'none'} onchange={(e) => onCell(null, p, (e.currentTarget as HTMLInputElement).checked ? 'none' : 'direct')} /> {p}
+                  <input class="um-check" type="checkbox" checked={directOf(selGrantee, null, p) !== 'none'} onchange={(e) => onCell(null, p, (e.currentTarget as HTMLInputElement).checked ? 'none' : 'direct')} /> {p}
                 </label>
               {/each}
             </div>
@@ -590,5 +608,5 @@
 </div>
 
 {#if dropTarget}
-  <DropConfirm name={`${dropTarget.user}@${dropTarget.host}`} kind="account" busy={dropping} oncancel={() => (dropTarget = null)} onconfirm={doDrop} />
+  <DropConfirm name={nameOf(dropTarget.user, dropTarget.host)} kind={dropTarget.host === null ? 'role' : 'account'} busy={dropping} oncancel={() => (dropTarget = null)} onconfirm={doDrop} />
 {/if}

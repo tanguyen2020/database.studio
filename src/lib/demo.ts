@@ -1114,12 +1114,21 @@ export function demoInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
           { name: 'app_user', rolsuper: false, rolcanlogin: true, rolcreatedb: false, rolcreaterole: false },
           { name: 'readonly_group', rolsuper: false, rolcanlogin: false, rolcreatedb: false, rolcreaterole: false },
         ], total: 3 })
-      if (view === 'users')
-        return ok({ cols: [['user', 'text'], ['host', 'text'], ['plugin', 'text'], ['account_locked', 'text'], ['password_expired', 'text'], ['is_role', 'text']], rows: [
-          { user: 'root', host: 'localhost', plugin: 'caching_sha2_password', account_locked: 'N', password_expired: 'N', is_role: 'N' },
-          { user: 'app', host: '%', plugin: 'caching_sha2_password', account_locked: 'N', password_expired: 'N', is_role: 'N' },
-          { user: 'read_only', host: '%', plugin: '', account_locked: 'N', password_expired: 'N', is_role: 'Y' },
-        ], total: 3 })
+      if (view === 'users') {
+        // as the servers answer: only MariaDB reports is_role, and its roles have no host
+        const maria = uvSys === 'mariadb'
+        const plugin = maria ? 'mysql_native_password' : 'caching_sha2_password'
+        const accts = [
+          { user: 'root', host: 'localhost', plugin, account_locked: 'N', password_expired: 'N' },
+          { user: 'app', host: '%', plugin, account_locked: 'N', password_expired: 'N' },
+          { user: 'read_only', host: maria ? '' : '%', plugin: '', account_locked: 'N', password_expired: 'N' },
+        ]
+        return ok({
+          cols: [['user', 'text'], ['host', 'text'], ['plugin', 'text'], ['account_locked', 'text'], ['password_expired', 'text'], ...(maria ? [['is_role', 'text']] : [])] as [string, string][],
+          rows: maria ? accts.map((x) => ({ ...x, is_role: x.host ? 'N' : 'Y' })) : accts,
+          total: 3,
+        })
+      }
       if (view === 'schema_privs')
         return ok({ cols: [['grantee', 'text'], ['table_schema', 'text'], ['privilege_type', 'text'], ['is_grantable', 'text']], rows: [
           { grantee: "'app'@'%'", table_schema: 'library_db', privilege_type: 'SELECT', is_grantable: 'NO' },
